@@ -12,7 +12,7 @@ const navLinks = [
   { id: 'contact', label: 'تواصل معنا' },
 ];
 
-export default function Navbar() {
+function Navbar() {
   const [logoError, setLogoError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -24,6 +24,7 @@ export default function Navbar() {
             src={logo}
             alt=""
             className={styles.logoImg}
+            decoding="async"
             onError={() => setLogoError(true)}
             style={logoError ? { display: 'none' } : undefined}
           />
@@ -62,3 +63,5 @@ export default function Navbar() {
     </header>
   );
 }
+
+export default React.memo(Navbar);

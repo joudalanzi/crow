@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useScrollReveal } from '../hooks/useScrollReveal';
 import styles from './Contact.module.css';
 
-export default function Contact() {
+function Contact() {
   const ref = useScrollReveal();
   const [form, setForm] = useState({ name: '', email: '', subject: '', message: '' });
   const [errors, setErrors] = useState({});
@@ -145,3 +145,5 @@ export default function Contact() {
     </section>
   );
 }
+
+export default React.memo(Contact);

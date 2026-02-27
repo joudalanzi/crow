@@ -3,7 +3,7 @@ import { scrollToSection } from '../utils/scrollToSection';
 import logo from '../../img1.apng.png';
 import styles from './Hero.module.css';
 
-export default function Hero() {
+function Hero() {
   const [logoError, setLogoError] = useState(false);
 
   return (
@@ -30,6 +30,7 @@ export default function Hero() {
               src={logo}
               alt="غراب"
               className={styles.logoImg}
+              decoding="async"
               onError={() => setLogoError(true)}
               style={logoError ? { display: 'none' } : undefined}
             />
@@ -40,3 +41,5 @@ export default function Hero() {
     </section>
   );
 }
+
+export default React.memo(Hero);

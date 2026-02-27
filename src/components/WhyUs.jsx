@@ -9,7 +9,7 @@ const items = [
   { title: 'دعم متواصل', desc: 'نرافقك من التخطيط حتى انتهاء الفعالية', icon: 'support' },
 ];
 
-export default function WhyUs() {
+function WhyUs() {
   const ref = useScrollReveal();
 
   return (
@@ -37,3 +37,5 @@ export default function WhyUs() {
     </section>
   );
 }
+
+export default React.memo(WhyUs);

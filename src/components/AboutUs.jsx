@@ -5,7 +5,7 @@ import styles from './AboutUs.module.css';
 const visionText =
   'شركة غراب شركة سعودية متخصصة في تنظيم الفعاليات والمؤتمرات والمعارض. نسعى لتقديم تجارب فريدة ومميزة تتجاوز التوقعات. من خلال فريق شغوف بالإبداع والابتكار، نؤمن بأن كل فعالية قصة تستحق أن تُروى بأفضل شكل ممكن.';
 
-export default function AboutUs() {
+function AboutUs() {
   const ref = useScrollReveal();
 
   return (
@@ -74,3 +74,5 @@ export default function AboutUs() {
     </section>
   );
 }
+
+export default React.memo(AboutUs);

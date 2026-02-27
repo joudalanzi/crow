@@ -16,20 +16,23 @@ const servicesList = [
   {
     title: 'الفعاليات الافتراضية',
     desc: 'تنظيم وإدارة الفعاليات الافتراضية والمؤتمرات أونلاين باحترافية.',
+    customImage: '/capture/_OAL3729.JPG',
   },
   {
     title: 'التصوير والتوثيق',
     desc: 'تصوير وتوثيق احترافي لجميع فعالياتكم.',
     hasGallery: true,
+    customImage: '/capture/_OAL3750.JPG',
   },
   {
     title: 'تنظيم المؤتمرات والمعارض',
     desc: 'تنظيم مؤتمرات ومعارض احترافية من التخطيط حتى التنفيذ والتوثيق، وإدارة الفعاليات المصاحبة بأعلى المعايير.',
     youtube: true,
+    customImage: '/capture/_OAL3727.JPG',
   },
 ];
 
-export default function Services() {
+function Services() {
   const ref = useScrollReveal();
   const [activeGallery, setActiveGallery] = useState(null);
   const [visibleCount, setVisibleCount] = useState(GALLERY_PAGE_SIZE);
@@ -47,12 +50,18 @@ export default function Services() {
         </p>
         <div className={styles.grid}>
           {servicesList.map((s, i) => (
-            <div key={s.title} className={`${styles.card} reveal`}>
-              <div className={styles.iconWrap}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M4 4h16v16H4zM4 4l4 4M4 4l4-4M20 4l-4 4M20 4l-4-4M4 20l4-4M4 20l4 4M20 20l-4-4M20 20l-4 4" />
-                </svg>
-              </div>
+            <div key={s.title} className={`${styles.card} ${s.customImage ? styles.cardWithImage : ''} reveal`}>
+              {s.customImage ? (
+                <div className={styles.cardImageWrap}>
+                  <img src={s.customImage} alt="" loading="lazy" decoding="async" />
+                </div>
+              ) : (
+                <div className={styles.iconWrap}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 4h16v16H4zM4 4l4 4M4 4l4-4M20 4l-4 4M20 4l-4-4M4 20l4-4M4 20l4 4M20 20l-4-4M20 20l-4 4" />
+                  </svg>
+                </div>
+              )}
               <h3 className={styles.cardTitle}>{s.title}</h3>
               <p className={styles.cardDesc}>{s.desc}</p>
               {s.youtube && (
@@ -72,13 +81,15 @@ export default function Services() {
                 </a>
               )}
               {s.hasGallery && (
-                <button
-                  type="button"
-                  className={styles.captureButton}
-                  onClick={() => setActiveGallery(activeGallery === i ? null : i)}
-                >
-                  عرض الأعمال
-                </button>
+                <div className={styles.captureButtonWrap}>
+                  <button
+                    type="button"
+                    className={styles.captureButton}
+                    onClick={() => setActiveGallery(activeGallery === i ? null : i)}
+                  >
+                    عرض الأعمال
+                  </button>
+                </div>
               )}
             </div>
           ))}
@@ -93,7 +104,7 @@ export default function Services() {
               {visibleImages.map((src) => (
                 <div key={src} className={styles.captureItem}>
                   <div className={styles.captureThumb}>
-                    <img src={src} alt="" loading="lazy" />
+                    <img src={src} alt="" loading="lazy" decoding="async" />
                   </div>
                   <span className={styles.captureName}>{src.split('/').pop()}</span>
                 </div>
@@ -110,3 +121,5 @@ export default function Services() {
     </section>
   );
 }
+
+export default React.memo(Services);

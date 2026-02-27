@@ -8,7 +8,7 @@ const articles = [
   { id: 3, title: 'من المؤتمر إلى النجاح', category: 'مؤتمرات', date: '٢٠٢٤', image: '/capture/_OAL3750.JPG', snippet: 'خطوات تنظيم مؤتمر يترك أثراً إيجابياً على الحضور.' },
 ];
 
-export default function Blog() {
+function Blog() {
   const ref = useScrollReveal();
 
   return (
@@ -22,7 +22,7 @@ export default function Blog() {
           {articles.map((a) => (
             <article key={a.id} className={`${styles.card} reveal`}>
               <div className={styles.imageArea}>
-                <img src={a.image} alt="" className={styles.cardImage} />
+                <img src={a.image} alt="" className={styles.cardImage} loading="lazy" decoding="async" />
               </div>
               <div className={styles.content}>
                 <span className={styles.category}>{a.category}</span>
@@ -40,3 +40,5 @@ export default function Blog() {
     </section>
   );
 }
+
+export default React.memo(Blog);

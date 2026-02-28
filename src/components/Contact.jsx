@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { useScrollReveal } from '../hooks/useScrollReveal';
+import { useAppData } from '../context/AppDataContext';
 import styles from './Contact.module.css';
 
 function Contact() {
   const ref = useScrollReveal();
+  const { setBookings } = useAppData();
   const [form, setForm] = useState({ name: '', email: '', subject: '', date: '', message: '' });
   const [errors, setErrors] = useState({});
   const [success, setSuccess] = useState(false);
@@ -22,7 +24,18 @@ function Contact() {
   const handleSubmit = (ev) => {
     ev.preventDefault();
     if (!validate()) return;
-    // TODO: عند ربط الباك اند - إرسال الطلب والتحقق من توفر التاريخ
+    setBookings((prev) => [
+      ...prev,
+      {
+        id: Date.now(),
+        name: form.name.trim(),
+        email: form.email.trim(),
+        date: form.date,
+        subject: form.subject || form.message?.slice(0, 50) || 'تواصل',
+        status: 'pending',
+        message: form.message.trim(),
+      },
+    ]);
     setSuccess(true);
     setForm({ name: '', email: '', subject: '', date: '', message: '' });
     setErrors({});

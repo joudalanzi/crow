@@ -103,7 +103,8 @@
   width: 100%;
 }
 
-.link button {
+.link button,
+.link a {
   background: none;
   border: none;
   cursor: pointer;
@@ -112,8 +113,14 @@
   padding: 0;
 }
 
+.link a {
+  display: inline-block;
+}
+
 .link:hover button,
-.link:focus-visible button {
+.link:hover a,
+.link:focus-visible button,
+.link:focus-visible a {
   color: var(--text-primary);
   outline: none;
 }

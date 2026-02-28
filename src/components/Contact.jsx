@@ -4,7 +4,7 @@ import styles from './Contact.module.css';
 
 function Contact() {
   const ref = useScrollReveal();
-  const [form, setForm] = useState({ name: '', email: '', subject: '', message: '' });
+  const [form, setForm] = useState({ name: '', email: '', subject: '', date: '', message: '' });
   const [errors, setErrors] = useState({});
   const [success, setSuccess] = useState(false);
 
@@ -13,6 +13,7 @@ function Contact() {
     if (!form.name.trim()) e.name = 'الاسم مطلوب';
     if (!form.email.trim()) e.email = 'البريد الإلكتروني مطلوب';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) e.email = 'بريد غير صالح';
+    if (!form.date.trim()) e.date = 'التاريخ مطلوب';
     if (!form.message.trim()) e.message = 'الرسالة مطلوبة';
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -21,8 +22,9 @@ function Contact() {
   const handleSubmit = (ev) => {
     ev.preventDefault();
     if (!validate()) return;
+    // TODO: عند ربط الباك اند - إرسال الطلب والتحقق من توفر التاريخ
     setSuccess(true);
-    setForm({ name: '', email: '', subject: '', message: '' });
+    setForm({ name: '', email: '', subject: '', date: '', message: '' });
     setErrors({});
   };
 
@@ -79,6 +81,18 @@ function Contact() {
                 <option value="تصوير">تصوير وتوثيق</option>
                 <option value="استفسار">استفسار عام</option>
               </select>
+            </label>
+            <label className={styles.label}>
+              <span className={styles.labelText}>التاريخ</span>
+              <input
+                type="date"
+                className={`${styles.input} ${errors.date ? styles.inputError : ''}`}
+                value={form.date}
+                onChange={(e) => handleChange('date', e.target.value)}
+                min={new Date().toISOString().slice(0, 10)}
+              />
+              {errors.date && <span className={styles.error}>{errors.date}</span>}
+              {/* عند ربط الباك اند: استدعاء API عند تغيير التاريخ للتحقق من وجود حجز */}
             </label>
             <label className={styles.label}>
               <span className={styles.labelText}>الرسالة</span>

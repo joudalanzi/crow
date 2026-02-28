@@ -1,44 +1,42 @@
 import React, { useState } from 'react';
 import { useScrollReveal } from '../hooks/useScrollReveal';
+import { useAppData } from '../context/AppDataContext';
 import styles from './Services.module.css';
 
-const GALLERY_PAGE_SIZE = 4;
-const captureImages = [
-  '_OAL3720.JPG', '_OAL3721.JPG', '_OAL3722.JPG', '_OAL3723.JPG',
-  '_OAL3729.JPG', '_OAL3730.JPG', '_OAL3750.JPG', '_OAL3754.JPG',
-  '_OAL3755.JPG', '_OAL3760.JPG', '_OAL3765.JPG', '_OAL3770.JPG',
-  '_OAL3775.JPG',
-].map((name) => `/capture/${name}`);
-
+const GALLERY_PAGE_SIZE = 3;
 const YOUTUBE_LINK = 'https://youtube.com/@crow__em?si=79KhoqDyqenk5xd6';
 
-const servicesList = [
-  {
-    title: 'الفعاليات الافتراضية',
-    desc: 'تنظيم وإدارة الفعاليات الافتراضية والمؤتمرات أونلاين باحترافية.',
-    customImage: '/capture/_OAL3729.JPG',
-  },
-  {
-    title: 'التصوير والتوثيق',
-    desc: 'تصوير وتوثيق احترافي لجميع فعالياتكم.',
-    hasGallery: true,
-    customImage: '/capture/_OAL3750.JPG',
-  },
-  {
-    title: 'تنظيم المؤتمرات والمعارض',
-    desc: 'تنظيم مؤتمرات ومعارض احترافية من التخطيط حتى التنفيذ والتوثيق، وإدارة الفعاليات المصاحبة بأعلى المعايير.',
-    youtube: true,
-    customImage: '/capture/_OAL3727.JPG',
-  },
-];
+function GalleryImage({ src }) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <div className={styles.captureItem}>
+      <div className={styles.captureThumb}>
+        {!loaded && <span className={styles.capturePlaceholder} aria-hidden />}
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          fetchPriority="low"
+          onLoad={() => setLoaded(true)}
+          style={{ opacity: loaded ? 1 : 0 }}
+          className={styles.captureImg}
+        />
+      </div>
+      <span className={styles.captureName}>{src.split('/').pop()}</span>
+    </div>
+  );
+}
 
 function Services() {
   const ref = useScrollReveal();
+  const { services, galleryImages = [], virtualEventsItems = [] } = useAppData();
   const [activeGallery, setActiveGallery] = useState(null);
   const [visibleCount, setVisibleCount] = useState(GALLERY_PAGE_SIZE);
 
-  const showMore = () => setVisibleCount((c) => Math.min(c + GALLERY_PAGE_SIZE, captureImages.length));
-  const visibleImages = captureImages.slice(0, visibleCount);
+  const galleryList = galleryImages.map((item) => (typeof item === 'string' ? item : item.url));
+  const showMore = () => setVisibleCount((c) => Math.min(c + GALLERY_PAGE_SIZE, galleryList.length));
+  const visibleImages = galleryList.slice(0, visibleCount);
 
   return (
     <section id="services" className={styles.section} ref={ref}>
@@ -49,8 +47,8 @@ function Services() {
           نقدم حزمة متكاملة من الخدمات لتغطية كل احتياجات فعاليتك.
         </p>
         <div className={styles.grid}>
-          {servicesList.map((s, i) => (
-            <div key={s.title} className={`${styles.card} ${s.customImage ? styles.cardWithImage : ''} reveal`}>
+          {services.map((s, i) => (
+            <div key={s.id} className={`${styles.card} ${s.customImage ? styles.cardWithImage : ''} reveal`}>
               {s.customImage ? (
                 <div className={styles.cardImageWrap}>
                   <img src={s.customImage} alt="" loading="lazy" decoding="async" />
@@ -64,6 +62,17 @@ function Services() {
               )}
               <h3 className={styles.cardTitle}>{s.title}</h3>
               <p className={styles.cardDesc}>{s.desc}</p>
+              {i === 0 && (
+                <div className={styles.captureButtonWrap}>
+                  <button
+                    type="button"
+                    className={styles.captureButton}
+                    onClick={() => setActiveGallery(activeGallery === i ? null : i)}
+                  >
+                    عرض الفعاليات
+                  </button>
+                </div>
+              )}
               {s.youtube && (
                 <a
                   href={YOUTUBE_LINK}
@@ -94,7 +103,29 @@ function Services() {
             </div>
           ))}
         </div>
-        {activeGallery !== null && (
+        {activeGallery === 0 && (
+          <div className={styles.captureSection}>
+            <div className={styles.captureHeader}>
+              <h3 className={styles.captureTitle}>عرض الفعاليات</h3>
+              <p className={styles.captureSubtitle}>فعاليات افتراضية ومؤتمرات أونلاين</p>
+            </div>
+            {virtualEventsItems.length > 0 ? (
+              <div className={styles.captureGrid}>
+                {virtualEventsItems.map((item) => (
+                  <div key={item.id} className={styles.captureItem}>
+                    <div className={styles.captureThumb}>
+                      {item.image && <img src={item.image} alt="" className={styles.captureImg} loading="lazy" decoding="async" />}
+                    </div>
+                    <span className={styles.captureName}>{item.title}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className={styles.emptyGallery}>لا توجد فعاليات لعرضها.</p>
+            )}
+          </div>
+        )}
+        {activeGallery === 1 && (
           <div className={styles.captureSection}>
             <div className={styles.captureHeader}>
               <h3 className={styles.captureTitle}>أعمال التصوير والتوثيق</h3>
@@ -102,15 +133,10 @@ function Services() {
             </div>
             <div className={styles.captureGrid}>
               {visibleImages.map((src) => (
-                <div key={src} className={styles.captureItem}>
-                  <div className={styles.captureThumb}>
-                    <img src={src} alt="" loading="lazy" decoding="async" />
-                  </div>
-                  <span className={styles.captureName}>{src.split('/').pop()}</span>
-                </div>
+                <GalleryImage key={src} src={src} />
               ))}
             </div>
-            {visibleCount < captureImages.length && (
+            {visibleCount < galleryList.length && (
               <button type="button" className={styles.captureButton} onClick={showMore} style={{ marginTop: '1rem' }}>
                 عرض المزيد
               </button>

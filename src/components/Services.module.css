@@ -45,6 +45,75 @@
   line-height: 1.6;
 }
 
+.eventsBlock {
+  margin-top: 3.5rem;
+  text-align: right;
+}
+
+.eventsBlockTitle {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin-bottom: 0.5rem;
+}
+
+.eventsBlockSubtitle {
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+  margin-bottom: 1.5rem;
+}
+
+.eventsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 1.25rem;
+}
+
+.eventCard {
+  background: var(--bg-white);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-soft);
+  text-align: right;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.eventCard:hover {
+  box-shadow: var(--shadow-card);
+  transform: translateY(-2px);
+}
+
+.eventCardImageWrap {
+  width: 100%;
+  height: 140px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.eventCardImageWrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.eventCardContent {
+  padding: 1rem 1.25rem;
+}
+
+.eventCardTitle {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 0.35rem 0;
+  display: block;
+}
+
+.eventCardDate {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -209,6 +278,12 @@
   height: 100%;
 }
 
+.emptyGallery {
+  color: var(--text-secondary);
+  margin: 1rem 0 0 0;
+  text-align: center;
+}
+
 .captureSection {
   margin-top: 3.5rem;
   text-align: right;
@@ -244,10 +319,27 @@
 }
 
 .captureThumb {
+  position: relative;
   border-radius: var(--radius);
   overflow: hidden;
   background: var(--bg-card);
   margin-bottom: 0.75rem;
+  min-height: 160px;
+}
+
+.capturePlaceholder {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-card);
+  display: block;
+}
+
+.captureImg {
+  display: block;
+  width: 100%;
+  height: 160px;
+  object-fit: cover;
+  transition: opacity 0.25s ease;
 }
 
 .captureThumb img {

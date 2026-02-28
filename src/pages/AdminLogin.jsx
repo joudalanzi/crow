@@ -1,0 +1,82 @@
+import React, { useState } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import logo from '../../img1.apng.png';
+import styles from './AdminLogin.module.css';
+
+export default function AdminLogin() {
+  const { login, isAdmin } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const from = location.state?.from?.pathname || '/admin';
+
+  if (isAdmin) {
+    navigate(from, { replace: true });
+    return null;
+  }
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    const ok = login(username.trim(), password);
+    setLoading(false);
+    if (ok) {
+      navigate(from, { replace: true });
+    } else {
+      setError('الاسم أو كلمة السر غير صحيحة.');
+    }
+  };
+
+  return (
+    <div className={styles.page} dir="rtl">
+      <div className={styles.card}>
+        <div className={styles.formSection}>
+          <h1 className={styles.title}>تسجيل الدخول</h1>
+          <form className={styles.form} onSubmit={handleSubmit}>
+            <label className={styles.label}>
+              <span className={styles.labelText}>الاسم</span>
+              <input
+                type="text"
+                className={styles.input}
+                placeholder="الاسم"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username"
+                required
+              />
+            </label>
+            <label className={styles.label}>
+              <span className={styles.labelText}>كلمة السر</span>
+              <input
+                type="password"
+                className={styles.input}
+                placeholder="********"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </label>
+            {error && <p className={styles.error} role="alert">{error}</p>}
+            <button type="submit" className={styles.submitBtn} disabled={loading}>
+              {loading ? 'جاري التحقق...' : 'تسجيل الدخول'}
+            </button>
+          </form>
+        </div>
+        <div className={styles.brandSection}>
+          <div className={styles.brandContent}>
+            <p className={styles.brandTitle}>غراب</p>
+            <p className={styles.brandSubtitle}>لوحة الإدارة</p>
+            <img src={logo} alt="غراب - لتنظيم الفعاليات" className={styles.logo} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

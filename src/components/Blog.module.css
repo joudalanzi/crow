@@ -24,6 +24,11 @@
   line-height: 1.6;
 }
 
+.empty {
+  color: var(--text-secondary);
+  margin: 0;
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -108,6 +113,8 @@
   font-size: 0.9rem;
   font-weight: 600;
   color: var(--text-primary);
+  text-decoration: none;
+  cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 3px;
   transition: color 0.2s ease;

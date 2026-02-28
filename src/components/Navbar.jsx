@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { scrollToSection } from '../utils/scrollToSection';
 import logo from '../../img1.apng.png';
 import styles from './Navbar.module.css';
@@ -15,6 +16,8 @@ const navLinks = [
 function Navbar() {
   const [logoError, setLogoError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const location = useLocation();
+  const isHome = location.pathname === '/';
 
   return (
     <header className={styles.header}>
@@ -37,9 +40,13 @@ function Navbar() {
         <ul className={`${styles.links} ${menuOpen ? styles.linksOpen : ''}`}>
           {navLinks.map(({ id, label }) => (
             <li key={id} className={styles.link}>
-              <button type="button" onClick={() => { scrollToSection(id); setMenuOpen(false); }}>
-                {label}
-              </button>
+              {isHome ? (
+                <button type="button" onClick={() => { scrollToSection(id); setMenuOpen(false); }}>
+                  {label}
+                </button>
+              ) : (
+                <Link to="/" onClick={() => setMenuOpen(false)}>{label}</Link>
+              )}
             </li>
           ))}
         </ul>

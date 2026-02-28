@@ -12,11 +12,13 @@ export function useScrollReveal() {
         const entry = entries[0];
         if (!entry?.isIntersecting) return;
         const section = entry.target;
-        const revealEls = section.querySelectorAll('.reveal');
-        revealEls.forEach((node) => node.classList.add('visible'));
         observer.unobserve(section);
+        requestAnimationFrame(() => {
+          const revealEls = section.querySelectorAll('.reveal');
+          revealEls.forEach((node) => node.classList.add('visible'));
+        });
       },
-      { threshold: 0.1, rootMargin: '0px 0px -20px 0px' }
+      { threshold: 0.08, rootMargin: '0px 0px -30px 0px' }
     );
 
     observer.observe(el);

@@ -7,7 +7,7 @@ const defaultServices = [
     id: 1,
     title: 'الفعاليات الافتراضية',
     desc: 'تنظيم وإدارة الفعاليات الافتراضية والمؤتمرات أونلاين باحترافية.',
-    customImage: '/capture/_OAL3729.JPG',
+    customImage: '',
     hasGallery: false,
     youtube: false,
   },
@@ -15,7 +15,7 @@ const defaultServices = [
     id: 2,
     title: 'التصوير والتوثيق',
     desc: 'تصوير وتوثيق احترافي لجميع فعالياتكم.',
-    customImage: '/capture/_OAL3750.JPG',
+    customImage: '',
     hasGallery: true,
     youtube: false,
   },
@@ -23,16 +23,16 @@ const defaultServices = [
     id: 3,
     title: 'تنظيم المؤتمرات والمعارض',
     desc: 'تنظيم مؤتمرات ومعارض احترافية من التخطيط حتى التنفيذ والتوثيق، وإدارة الفعاليات المصاحبة بأعلى المعايير.',
-    customImage: '/capture/_OAL3727.JPG',
+    customImage: '',
     hasGallery: false,
     youtube: true,
   },
 ];
 
 const defaultArticles = [
-  { id: 1, title: 'كيف تختار منظم فعاليات ناجح', category: 'نصائح', date: '٢٠٢٤', image: '/capture/_OAL3729.JPG', snippet: 'نصائح عملية لاختيار شريكك في تنظيم فعاليتك القادمة.', content: '' },
-  { id: 2, title: 'أهمية التصوير الاحترافي في الفعاليات', category: 'تصوير', date: '٢٠٢٤', image: '/capture/_OAL3723.JPG', snippet: 'لماذا التوثيق البصري جزء أساسي من نجاح أي فعالية.', content: '' },
-  { id: 3, title: 'من المؤتمر إلى النجاح', category: 'مؤتمرات', date: '٢٠٢٤', image: '/capture/_OAL3750.JPG', snippet: 'خطوات تنظيم مؤتمر يترك أثراً إيجابياً على الحضور.', content: '' },
+  { id: 1, title: 'كيف تختار منظم فعاليات ناجح', category: 'نصائح', date: '٢٠٢٤', image: '', snippet: 'نصائح عملية لاختيار شريكك في تنظيم فعاليتك القادمة.', content: '' },
+  { id: 2, title: 'أهمية التصوير الاحترافي في الفعاليات', category: 'تصوير', date: '٢٠٢٤', image: '', snippet: 'لماذا التوثيق البصري جزء أساسي من نجاح أي فعالية.', content: '' },
+  { id: 3, title: 'من المؤتمر إلى النجاح', category: 'مؤتمرات', date: '٢٠٢٤', image: '', snippet: 'خطوات تنظيم مؤتمر يترك أثراً إيجابياً على الحضور.', content: '' },
 ];
 
 const defaultBookings = [
@@ -40,24 +40,17 @@ const defaultBookings = [
   { id: 2, name: 'سارة علي', email: 'sara@example.com', date: '٢٠٢٥-٠٤-٠١', subject: 'مؤتمر تقني', status: 'confirmed' },
 ];
 
-const defaultGalleryImages = [
-  '_OAL3720.JPG', '_OAL3723.JPG', '_OAL3729.JPG', '_OAL3750.JPG',
-  '_OAL3754.JPG', '_OAL3757.JPG', '_OAL3766.JPG', '_OAL3775.JPG',
-  '_OAL3743.JPG', '_OAL3745.JPG', '_OAL3748.JPG', '_OAL3752.JPG',
-].map((name, i) => ({ id: i + 1, url: `/capture/${name}` }));
+const defaultGalleryImages = [];
 
-const defaultVirtualEventsItems = [
-  { id: 1, image: '/capture/_OAL3729.JPG', title: 'فعالية افتراضية' },
-  { id: 2, image: '/capture/_OAL3750.JPG', title: 'مؤتمر أونلاين' },
-];
+const defaultVirtualEventsItems = [];
 
 function loadData() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { services: defaultServices, articles: defaultArticles, bookings: defaultBookings, galleryImages: defaultGalleryImages, virtualEventsItems: defaultVirtualEventsItems };
     const parsed = JSON.parse(raw);
-    const services = Array.isArray(parsed.services) && parsed.services.length >= 3
-      ? parsed.services.slice(0, 3).map((s, i) => ({ ...defaultServices[i], ...s, id: defaultServices[i].id, hasGallery: defaultServices[i].hasGallery, youtube: defaultServices[i].youtube }))
+    const services = Array.isArray(parsed.services) && parsed.services.length > 0
+      ? parsed.services
       : defaultServices;
     const galleryImages = Array.isArray(parsed.galleryImages) && parsed.galleryImages.length > 0 ? parsed.galleryImages : defaultGalleryImages;
     const virtualEventsItems = Array.isArray(parsed.virtualEventsItems) ? parsed.virtualEventsItems : defaultVirtualEventsItems;

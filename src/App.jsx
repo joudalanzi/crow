@@ -6,10 +6,10 @@ import BlogPage from './pages/BlogPage';
 import AdminLogin from './pages/AdminLogin';
 import AdminDashboard from './pages/AdminDashboard';
 
-function ProtectedAdmin({ children }) {
-  const { isAdmin, ready } = useAuth();
+function ProtectedDashboard({ children }) {
+  const { user, ready } = useAuth();
   if (!ready) return null;
-  if (!isAdmin) return <Navigate to="/admin/login" replace />;
+  if (!user) return <Navigate to="/admin/login" replace />;
   return children;
 }
 
@@ -22,9 +22,9 @@ export default function App() {
       <Route
         path="/admin"
         element={
-          <ProtectedAdmin>
+          <ProtectedDashboard>
             <AdminDashboard />
-          </ProtectedAdmin>
+          </ProtectedDashboard>
         }
       />
       <Route path="*" element={<Navigate to="/" replace />} />

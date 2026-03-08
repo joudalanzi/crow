@@ -6,17 +6,19 @@ import styles from './Contact.module.css';
 function Contact() {
   const ref = useScrollReveal();
   const { setBookings } = useAppData();
-  const [form, setForm] = useState({ name: '', email: '', subject: '', date: '', message: '' });
+  const [form, setForm] = useState({ name: '', mobile: '', service: '', dateFrom: '', dateTo: '', time: '', message: '' });
   const [errors, setErrors] = useState({});
   const [success, setSuccess] = useState(false);
 
   const validate = () => {
     const e = {};
     if (!form.name.trim()) e.name = 'الاسم مطلوب';
-    if (!form.email.trim()) e.email = 'البريد الإلكتروني مطلوب';
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) e.email = 'بريد غير صالح';
-    if (!form.date.trim()) e.date = 'التاريخ مطلوب';
-    if (!form.message.trim()) e.message = 'الرسالة مطلوبة';
+    if (!form.mobile.trim()) e.mobile = 'رقم الجوال مطلوب';
+    else if (!/^[\d\s+\-()]{8,}$/.test(form.mobile.replace(/\s/g, ''))) e.mobile = 'رقم جوال غير صالح';
+    if (!form.service.trim()) e.service = 'الخدمة مطلوبة';
+    if (!form.dateFrom.trim()) e.dateFrom = 'تاريخ البداية مطلوب';
+    if (!form.dateTo.trim()) e.dateTo = 'تاريخ النهاية مطلوب';
+    if (form.dateFrom && form.dateTo && form.dateFrom > form.dateTo) e.dateTo = 'تاريخ النهاية يجب أن يكون بعد البداية';
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -29,15 +31,19 @@ function Contact() {
       {
         id: Date.now(),
         name: form.name.trim(),
-        email: form.email.trim(),
-        date: form.date,
-        subject: form.subject || form.message?.slice(0, 50) || 'تواصل',
+        email: '',
+        mobile: form.mobile.trim(),
+        subject: form.service,
+        date: `${form.dateFrom} إلى ${form.dateTo}`,
+        dateFrom: form.dateFrom,
+        dateTo: form.dateTo,
+        time: form.time.trim() || '',
         status: 'pending',
         message: form.message.trim(),
       },
     ]);
     setSuccess(true);
-    setForm({ name: '', email: '', subject: '', date: '', message: '' });
+    setForm({ name: '', mobile: '', service: '', dateFrom: '', dateTo: '', time: '', message: '' });
     setErrors({});
   };
 
@@ -71,62 +77,110 @@ function Contact() {
               {errors.name && <span className={styles.error}>{errors.name}</span>}
             </label>
             <label className={styles.label}>
-              <span className={styles.labelText}>البريد الإلكتروني</span>
+              <span className={styles.labelText}>رقم الجوال</span>
               <input
-                type="email"
-                className={`${styles.input} ${errors.email ? styles.inputError : ''}`}
-                placeholder="example@email.com"
-                value={form.email}
-                onChange={(e) => handleChange('email', e.target.value)}
+                type="tel"
+                className={`${styles.input} ${errors.mobile ? styles.inputError : ''}`}
+                placeholder="05xxxxxxxx"
+                value={form.mobile}
+                onChange={(e) => handleChange('mobile', e.target.value)}
               />
-              {errors.email && <span className={styles.error}>{errors.email}</span>}
+              {errors.mobile && <span className={styles.error}>{errors.mobile}</span>}
             </label>
             <label className={styles.label}>
-              <span className={styles.labelText}>الموضوع</span>
+              <span className={styles.labelText}>الخدمة</span>
               <select
-                className={styles.select}
-                value={form.subject}
-                onChange={(e) => handleChange('subject', e.target.value)}
+                className={`${styles.select} ${errors.service ? styles.inputError : ''}`}
+                value={form.service}
+                onChange={(e) => handleChange('service', e.target.value)}
               >
-                <option value="">اختر الموضوع</option>
+                <option value="">اختر الخدمة</option>
                 <option value="مؤتمر">مؤتمر</option>
                 <option value="معرض">معرض</option>
-                <option value="تصوير">تصوير وتوثيق</option>
-                <option value="استفسار">استفسار عام</option>
+                <option value="تصوير وتوثيق">تصوير وتوثيق</option>
+                <option value="فعالية">فعالية</option>
+                <option value="استفسار عام">استفسار عام</option>
+              </select>
+              {errors.service && <span className={styles.error}>{errors.service}</span>}
+            </label>
+            <label className={styles.label}>
+              <span className={styles.labelText}>التاريخ (من — إلى)</span>
+              <div className={styles.dateRange}>
+                <input
+                  type="date"
+                  className={`${styles.input} ${errors.dateFrom ? styles.inputError : ''}`}
+                  placeholder="من"
+                  value={form.dateFrom}
+                  onChange={(e) => handleChange('dateFrom', e.target.value)}
+                  min={new Date().toISOString().slice(0, 10)}
+                />
+                <span className={styles.dateRangeSep}>إلى</span>
+                <input
+                  type="date"
+                  className={`${styles.input} ${errors.dateTo ? styles.inputError : ''}`}
+                  placeholder="إلى"
+                  value={form.dateTo}
+                  onChange={(e) => handleChange('dateTo', e.target.value)}
+                  min={form.dateFrom || new Date().toISOString().slice(0, 10)}
+                />
+              </div>
+              {(errors.dateFrom || errors.dateTo) && <span className={styles.error}>{errors.dateFrom || errors.dateTo}</span>}
+            </label>
+            <label className={styles.label}>
+              <span className={styles.labelText}>الوقت</span>
+              <select
+                className={`${styles.select} ${errors.time ? styles.inputError : ''}`}
+                value={form.time}
+                onChange={(e) => handleChange('time', e.target.value)}
+              >
+                <option value="">اختر الوقت</option>
+                <optgroup label="صباح">
+                  <option value="06:00">٦:٠٠ صباحاً</option>
+                  <option value="07:00">٧:٠٠ صباحاً</option>
+                  <option value="08:00">٨:٠٠ صباحاً</option>
+                  <option value="09:00">٩:٠٠ صباحاً</option>
+                  <option value="10:00">١٠:٠٠ صباحاً</option>
+                  <option value="11:00">١١:٠٠ صباحاً</option>
+                  <option value="12:00">١٢:٠٠ ظهراً</option>
+                </optgroup>
+                <optgroup label="مساء">
+                  <option value="13:00">١:٠٠ مساءً</option>
+                  <option value="14:00">٢:٠٠ مساءً</option>
+                  <option value="15:00">٣:٠٠ مساءً</option>
+                  <option value="16:00">٤:٠٠ مساءً</option>
+                  <option value="17:00">٥:٠٠ مساءً</option>
+                  <option value="18:00">٦:٠٠ مساءً</option>
+                  <option value="19:00">٧:٠٠ مساءً</option>
+                  <option value="20:00">٨:٠٠ مساءً</option>
+                  <option value="21:00">٩:٠٠ مساءً</option>
+                </optgroup>
               </select>
             </label>
             <label className={styles.label}>
-              <span className={styles.labelText}>التاريخ</span>
-              <input
-                type="date"
-                className={`${styles.input} ${errors.date ? styles.inputError : ''}`}
-                value={form.date}
-                onChange={(e) => handleChange('date', e.target.value)}
-                min={new Date().toISOString().slice(0, 10)}
-              />
-              {errors.date && <span className={styles.error}>{errors.date}</span>}
-              {/* عند ربط الباك اند: استدعاء API عند تغيير التاريخ للتحقق من وجود حجز */}
-            </label>
-            <label className={styles.label}>
-              <span className={styles.labelText}>الرسالة</span>
+              <span className={styles.labelText}>احتياجاتك</span>
               <textarea
                 className={`${styles.textarea} ${errors.message ? styles.inputError : ''}`}
-                placeholder="رسالتك..."
+                placeholder="احتياجاتك (اختياري)..."
                 value={form.message}
                 onChange={(e) => handleChange('message', e.target.value)}
                 rows={4}
               />
               {errors.message && <span className={styles.error}>{errors.message}</span>}
             </label>
-            <div className={styles.submitRow}>
-              {success && (
-                <span className={styles.successMessage}>
-                  <span className={styles.successCheck} aria-hidden>✓</span>
-                  تم الإرسال بنجاح
-                </span>
-              )}
-              <button type="submit" className={styles.submit}>إرسال</button>
-            </div>
+            {success ? (
+              <div className={styles.successBlock}>
+                <span className={styles.successIcon} aria-hidden>✓</span>
+                <h3 className={styles.successTitle}>سيتم التواصل معك</h3>
+                <p className={styles.successDesc}>شكراً لتواصلك. سنراجع طلبك ونعود إليك في أقرب وقت.</p>
+                <button type="button" className={styles.successReset} onClick={() => setSuccess(false)}>
+                  إرسال طلب آخر
+                </button>
+              </div>
+            ) : (
+              <div className={styles.submitRow}>
+                <button type="submit" className={styles.submit}>إرسال</button>
+              </div>
+            )}
           </form>
           <div className={styles.sidebar}>
             <div className={styles.contactCards}>

@@ -5,7 +5,7 @@ import logo from '../../img1.apng.png';
 import styles from './AdminLogin.module.css';
 
 export default function AdminLogin() {
-  const { login, isAdmin } = useAuth();
+  const { login, user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [username, setUsername] = useState('');
@@ -15,7 +15,7 @@ export default function AdminLogin() {
 
   const from = location.state?.from?.pathname || '/admin';
 
-  if (isAdmin) {
+  if (user) {
     navigate(from, { replace: true });
     return null;
   }
@@ -40,11 +40,11 @@ export default function AdminLogin() {
           <h1 className={styles.title}>تسجيل الدخول</h1>
           <form className={styles.form} onSubmit={handleSubmit}>
             <label className={styles.label}>
-              <span className={styles.labelText}>الاسم</span>
+              <span className={styles.labelText}>اسم المستخدم</span>
               <input
                 type="text"
                 className={styles.input}
-                placeholder="الاسم"
+                placeholder="اسم المستخدم"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoComplete="username"
@@ -68,6 +68,9 @@ export default function AdminLogin() {
               {loading ? 'جاري التحقق...' : 'تسجيل الدخول'}
             </button>
           </form>
+          <p className={styles.loginHint}>
+            للتجربة: مدير عام <code>super_admin</code> / <code>super_admin</code> — مدير <code>admin</code> / <code>admin</code> — مشرف <code>supervisor</code> / <code>supervisor</code> — موظف <code>employee</code> / <code>employee</code>
+          </p>
         </div>
         <div className={styles.brandSection}>
           <div className={styles.brandContent}>

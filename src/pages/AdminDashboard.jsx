@@ -1,20 +1,85 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useAppData } from '../context/AppDataContext';
 import { compressAndReadAsDataUrl } from '../utils/imageStorage';
+import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS } from '../constants/roles';
 import styles from './AdminDashboard.module.css';
 
-const TABS = [
-  { id: 'services', label: 'إدارة الفعاليات والخدمات' },
-  { id: 'blog', label: 'إدارة المدونة' },
+// --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
+function getTabs(role) {
+  const tabs = [{ id: 'projects', label: 'المشاريع' }];
+  // المدونة والفعاليات: لا تظهر للموظف (ما يقدر يضيف أو يعدّل)
+  if (role !== 'employee') {
+    tabs.push({ id: 'services', label: 'إدارة الفعاليات والخدمات' });
+    tabs.push({ id: 'blog', label: 'إدارة المدونة' });
+  }
+  if (role === 'super_admin' || role === 'admin') {
+    tabs.push({ id: 'departments', label: 'الأقسام' });
+    tabs.push({ id: 'products', label: 'المنتجات' });
+    tabs.push({ id: 'users', label: 'الموظفين' });
+  }
+  if (role === 'super_admin') {
+    tabs.push({ id: 'permissions', label: 'الصلاحيات' });
+  }
+  return tabs;
+}
+
+const STATUS_OPTIONS_BOOKING = [
+  { value: 'pending', label: 'قيد المراجعة' },
+  { value: 'confirmed', label: 'مؤكد' },
+  { value: 'cancelled', label: 'ملغي' },
 ];
 
-function AdminDashboard() {
-  const { logout } = useAuth();
-  const { services, setServices, articles, setArticles, galleryImages = [], setGalleryImages, virtualEventsItems = [], setVirtualEventsItems } = useAppData();
+function inferBookingType(subject = '') {
+  const s = (subject || '').toLowerCase();
+  if (s.includes('تصوير')) return 'photography';
+  if (s.includes('مؤتمر') || s.includes('معرض') || s.includes('فعالية')) return 'event';
+  if (s.includes('سوشال') || s.includes('social')) return 'social';
+  return '';
+}
+
+export default function AdminDashboard() {
+  const { user, logout, role, canAssignTasks, canEditProductSelection, canManageUsers, canManageDepartments, canManageProducts, isSuperAdmin } = useAuth();
+  const {
+    services,
+    setServices,
+    articles,
+    setArticles,
+    bookings = [],
+    setBookings,
+    galleryImages = [],
+    setGalleryImages,
+    virtualEventsItems = [],
+    setVirtualEventsItems,
+    resources = [],
+    setResources,
+    departments = [],
+    setDepartments,
+    users = [],
+    setUsers,
+    tasks = [],
+    setTasks,
+    productSelections = [],
+    setProductSelections,
+    taskComments = [],
+    setTaskComments,
+    employeeRequests = [],
+    setEmployeeRequests,
+  } = useAppData();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('services');
+  const tabs = getTabs(role);
+  const [activeTab, setActiveTab] = useState('projects');
+  const [selectedBookingId, setSelectedBookingId] = useState(null);
+  const [taskForm, setTaskForm] = useState(null);
+  const [bookingForm, setBookingForm] = useState(null);
+  const [serviceForm, setServiceForm] = useState(null);
+  const [articleForm, setArticleForm] = useState(null);
+  const [departmentForm, setDepartmentForm] = useState(null);
+  const [productForm, setProductForm] = useState(null);
+  const [userForm, setUserForm] = useState(null);
+  const [privateComment, setPrivateComment] = useState('');
+  const [taskDetailAcknowledged, setTaskDetailAcknowledged] = useState(false);
   const serviceFileRef = useRef(null);
   const articleFileRef = useRef(null);
   const galleryFileRef = useRef(null);
@@ -22,21 +87,225 @@ function AdminDashboard() {
   const [galleryEditIndex, setGalleryEditIndex] = useState(null);
   const [virtualEventForm, setVirtualEventForm] = useState(null);
 
+  useEffect(() => {
+    setTaskDetailAcknowledged(false);
+  }, [selectedBookingId]);
+
+  const bookingMap = (bookings || []).reduce((acc, b) => {
+    acc[b.id] = b;
+    return acc;
+  }, {});
+
+  const employees = (users || []).filter((u) => u.role === 'employee');
+  const getEmployeesByDepartment = (deptId) =>
+    !deptId ? [] : employees.filter((e) => e.departmentId === deptId);
+
+  // معرف الموظف الحالي: من المستخدم أو من قائمة الموظفين (بالاسم) لضمان ظهور الحجوزات
+  const currentEmployeeId =
+    role === 'employee'
+      ? (user?.id ??
+        (users || []).find(
+          (u) => u.role === 'employee' && String(u.username || '').toLowerCase() === String(user?.username || '').toLowerCase()
+        )?.id)
+      : null;
+
+  // المشاريع: الموظف يشوف الحجوزات اللي له مهمة معينة فيها فقط
+  const visibleBookings =
+    role === 'employee'
+      ? (bookings || []).filter((b) =>
+          (tasks || []).some(
+            (t) =>
+              t.bookingId != null &&
+              t.bookingId == b.id &&
+              (String(t.assignedEmployeeId || '') === String(currentEmployeeId || '') ||
+                String(t.assignedEmployeeId || '') === String(user?.id || ''))
+          )
+        )
+      : (bookings || []);
+  const selectedBooking = selectedBookingId ? (bookings || []).find((b) => b.id == selectedBookingId) : null;
+  const linkedTask = selectedBookingId ? (tasks || []).find((t) => t.bookingId == selectedBookingId) : null;
+  const taskDetailComments = linkedTask ? (taskComments || []).filter((c) => c.taskId === linkedTask.id && c.isPrivate) : [];
+  const taskDetailRequests = linkedTask ? (employeeRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
+
   const handleLogout = () => {
     logout();
     navigate('/admin/login', { replace: true });
   };
+
+  // --- Tasks: مرتبطة بالحجز (task.bookingId). إضافة/تعديل من داخل تفاصيل الحجز.
+
+  const addTask = (forBookingId = null) => {
+    const booking = forBookingId != null ? (bookingMap[forBookingId] ?? (bookings || []).find((b) => b.id == forBookingId)) : null;
+    setTaskForm({
+      id: null,
+      name: '',
+      description: '',
+      departmentId: '',
+      assignedEmployeeId: '',
+      startDate: booking?.dateFrom || booking?.date?.split?.(' ')?.[0] || '',
+      endDate: booking?.dateTo || booking?.date?.split?.(' ')?.[0] || '',
+      time: booking?.time || '',
+      status: TASK_STATUS.PENDING,
+      bookingId: forBookingId || null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+  const editTask = (t) => {
+    const booking = t.bookingId != null ? (bookingMap[t.bookingId] ?? (bookings || []).find((b) => b.id == t.bookingId)) : null;
+    const fromBooking = booking
+      ? {
+          startDate: booking.dateFrom || t.startDate || '',
+          endDate: booking.dateTo || t.endDate || '',
+          time: booking.time || t.time || '',
+        }
+      : {};
+    setTaskForm({ ...t, ...fromBooking, updatedAt: new Date().toISOString() });
+  };
+  const cancelTaskForm = () => setTaskForm(null);
+  const saveTask = () => {
+    if (!taskForm?.name?.trim()) return;
+    const payload = {
+      name: taskForm.name,
+      description: taskForm.description || '',
+      departmentId: taskForm.departmentId || null,
+      assignedEmployeeId: taskForm.assignedEmployeeId || null,
+      startDate: taskForm.startDate || '',
+      endDate: taskForm.endDate || '',
+      time: taskForm.time || '',
+      status: taskForm.status,
+      bookingId: taskForm.bookingId || null,
+      updatedAt: new Date().toISOString(),
+    };
+    if (taskForm.id) {
+      setTasks((prev) => prev.map((x) => (x.id === taskForm.id ? { ...x, ...payload } : x)));
+    } else {
+      setTasks((prev) => [...prev, { id: String(Date.now()), createdAt: new Date().toISOString(), ...payload }]);
+    }
+    setTaskForm(null);
+  };
+  const updateTaskStatus = (taskId, status) => {
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId ? { ...t, status, updatedAt: new Date().toISOString() } : t
+      )
+    );
+  };
+  const deleteTask = (id) => {
+    const taskToDelete = (tasks || []).find((t) => t.id === id);
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+    setProductSelections((prev) => prev.filter((p) => p.taskId !== id));
+    setTaskComments((prev) => prev.filter((c) => c.taskId !== id));
+    setEmployeeRequests((prev) => prev.filter((r) => r.taskId !== id));
+    if (taskToDelete?.bookingId === selectedBookingId) setSelectedBookingId(null);
+    setTaskForm((f) => (f?.id === id ? null : f));
+  };
+
+  // Product selection: live status for a task's date range
+  const getProductLiveStatus = (productId, task) => {
+    if (!task?.startDate) return 'unavailable';
+    const start = task.startDate;
+    const end = task.endDate || task.startDate;
+    const otherSelections = (productSelections || []).filter(
+      (s) => s.productId === productId && s.taskId !== task.id
+    );
+    const conflict = otherSelections.some((s) => {
+      const sStart = s.startDate || '';
+      const sEnd = s.endDate || s.startDate || '';
+      return sStart <= end && sEnd >= start;
+    });
+    const selectedForThis = (productSelections || []).some(
+      (s) => s.taskId === task.id && s.productId === productId
+    );
+    if (selectedForThis) return 'booked_this_date'; // booked for this task
+    if (conflict) return 'booked_this_date'; // booked by another task on same date
+    return 'available';
+  };
+
+  const toggleProductSelection = (taskId, productId, task) => {
+    const status = getProductLiveStatus(productId, task);
+    if (status === 'booked_this_date') return; // can't double-book
+    const existing = (productSelections || []).find(
+      (s) => s.taskId === taskId && s.productId === productId
+    );
+    if (existing) {
+      setProductSelections((prev) => prev.filter((s) => !(s.taskId === taskId && s.productId === productId)));
+    } else {
+      setProductSelections((prev) => [
+        ...prev,
+        {
+          id: String(Date.now()),
+          taskId,
+          productId,
+          startDate: task.startDate,
+          endDate: task.endDate || task.startDate,
+        },
+      ]);
+    }
+  };
+
+  const currentTaskIdForComment = linkedTask?.id;
+  const savePrivateComment = () => {
+    if (!currentTaskIdForComment || !privateComment.trim() || !user?.id) return;
+    setTaskComments((prev) => [
+      ...prev.filter((c) => !(c.taskId === currentTaskIdForComment && c.userId === user.id)),
+      {
+        id: String(Date.now()),
+        taskId: currentTaskIdForComment,
+        userId: user.id,
+        comment: privateComment.trim(),
+        isPrivate: true,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+    setPrivateComment('');
+  };
+
+  const createRequestForSupervisor = (type, productId = null, message = '') => {
+    if (!currentTaskIdForComment) return;
+    setEmployeeRequests((prev) => [
+      ...prev,
+      {
+        id: String(Date.now()),
+        taskId: currentTaskIdForComment,
+        type,
+        productId,
+        message: message || (type === 'missing_product' ? 'المنتج غير موجود في القائمة' : 'المنتج محجوز في التاريخ المطلوب'),
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+  };
+
+  // Bookings (no resource management panel)
+  const updateBookingStatus = (id, status) => {
+    setBookings((prev) => prev.map((b) => (b.id === id ? { ...b, status } : b)));
+  };
+  const editBooking = (b) => {
+    setBookingForm({ ...b, type: b.type || inferBookingType(b.subject) });
+    setActiveTab('projects');
+    setSelectedBookingId(null);
+  };
+  const cancelBookingForm = () => setBookingForm(null);
+  const saveBooking = () => {
+    const hasContact = (bookingForm?.mobile?.trim() || bookingForm?.email?.trim());
+    if (!bookingForm?.name?.trim() || !hasContact) return;
+    setBookings((prev) => prev.map((x) => (x.id === bookingForm.id ? { ...bookingForm } : x)));
+    setBookingForm(null);
+  };
+  const deleteBooking = (id) => {
+    setBookings((prev) => prev.filter((b) => b.id !== id));
+    setBookingForm((f) => (f?.id === id ? null : f));
+  };
+
+  // Services, Articles, Gallery, VirtualEvents (unchanged logic, keep compact)
   const triggerServiceFile = () => serviceFileRef.current?.click();
   const triggerArticleFile = () => articleFileRef.current?.click();
-
-  const [serviceForm, setServiceForm] = useState(null);
-  const [articleForm, setArticleForm] = useState(null);
-
   const addService = () => setServiceForm({ id: null, title: '', desc: '', customImage: '', hasGallery: false, youtube: false });
   const editService = (s) => setServiceForm({ ...s, customImage: s.customImage || '' });
   const cancelServiceForm = () => setServiceForm(null);
   const saveService = () => {
-    if (!serviceForm?.title.trim()) return;
+    if (!serviceForm?.title?.trim()) return;
     const payload = { title: serviceForm.title, desc: serviceForm.desc, customImage: serviceForm.customImage || '', hasGallery: serviceForm.hasGallery ?? false, youtube: serviceForm.youtube ?? false };
     if (serviceForm.id) {
       setServices((prev) => prev.map((x) => (x.id === serviceForm.id ? { ...x, ...payload } : x)));
@@ -72,16 +341,23 @@ function AdminDashboard() {
         setGalleryImages((prev) => [...prev, { id: Date.now(), url: dataUrl }]);
       }
     } catch (_) {}
+    e.target.value = '';
   };
   const removeGalleryImage = (index) => setGalleryImages((prev) => prev.filter((_, i) => i !== index));
-  const triggerGalleryFile = (index) => { setGalleryEditIndex(index); galleryFileRef.current?.click(); };
-  const triggerGalleryAdd = () => { setGalleryEditIndex(null); galleryFileRef.current?.click(); };
+  const triggerGalleryFile = (index) => {
+    setGalleryEditIndex(index);
+    galleryFileRef.current?.click();
+  };
+  const triggerGalleryAdd = () => {
+    setGalleryEditIndex(null);
+    galleryFileRef.current?.click();
+  };
 
   const addVirtualEvent = () => setVirtualEventForm({ id: null, title: '', image: '' });
   const editVirtualEvent = (item) => setVirtualEventForm({ ...item, image: item.image || '' });
   const cancelVirtualEventForm = () => setVirtualEventForm(null);
   const saveVirtualEvent = () => {
-    if (!virtualEventForm?.title.trim()) return;
+    if (!virtualEventForm?.title?.trim()) return;
     const payload = { title: virtualEventForm.title, image: virtualEventForm.image || '' };
     if (virtualEventForm.id) {
       setVirtualEventsItems((prev) => prev.map((x) => (x.id === virtualEventForm.id ? { ...x, ...payload } : x)));
@@ -101,13 +377,12 @@ function AdminDashboard() {
     e.target.value = '';
   };
   const removeVirtualEventImage = () => setVirtualEventForm((f) => (f ? { ...f, image: '' } : f));
-  const triggerVirtualEventFile = () => virtualEventFileRef.current?.click();
 
   const addArticle = () => setArticleForm({ id: null, title: '', category: '', date: '', snippet: '', image: '', content: '' });
   const editArticle = (a) => setArticleForm({ ...a, image: a.image || '', content: a.content || '' });
   const cancelArticleForm = () => setArticleForm(null);
   const saveArticle = () => {
-    if (!articleForm.title.trim()) return;
+    if (!articleForm?.title?.trim()) return;
     const payload = { title: articleForm.title, category: articleForm.category, date: articleForm.date, snippet: articleForm.snippet, image: articleForm.image, content: articleForm.content || '' };
     if (articleForm.id) {
       setArticles((prev) => prev.map((x) => (x.id === articleForm.id ? { ...x, ...payload } : x)));
@@ -128,20 +403,105 @@ function AdminDashboard() {
   };
   const removeArticleImage = () => setArticleForm((f) => (f ? { ...f, image: '' } : f));
 
+  // Departments (Admin only)
+  const addDepartment = () => setDepartmentForm({ id: null, name: '' });
+  const editDepartment = (d) => setDepartmentForm({ ...d });
+  const cancelDepartmentForm = () => setDepartmentForm(null);
+  const saveDepartment = () => {
+    if (!departmentForm?.name?.trim()) return;
+    if (departmentForm.id) {
+      setDepartments((prev) => prev.map((x) => (x.id === departmentForm.id ? { ...x, name: departmentForm.name } : x)));
+    } else {
+      setDepartments((prev) => [...prev, { id: 'dept-' + Date.now(), name: departmentForm.name }]);
+    }
+    setDepartmentForm(null);
+  };
+  const deleteDepartment = (id) => setDepartments((prev) => prev.filter((d) => d.id !== id));
+
+  // Products (Admin only) - use resources as products
+  const addProduct = () => setProductForm({ id: null, name: '', category: 'photo' });
+  const editProduct = (p) => setProductForm({ ...p });
+  const cancelProductForm = () => setProductForm(null);
+  const saveProduct = () => {
+    if (!productForm?.name?.trim()) return;
+    const payload = { name: productForm.name, category: productForm.category || 'photo' };
+    if (productForm.id) {
+      setResources((prev) => prev.map((x) => (x.id === productForm.id ? { ...x, ...payload } : x)));
+    } else {
+      setResources((prev) => [...prev, { id: 'prod-' + Date.now(), ...payload }]);
+    }
+    setProductForm(null);
+  };
+  const deleteProduct = (id) => setResources((prev) => prev.filter((x) => x.id !== id));
+
+  // Users (Admin only)
+  const addUser = () => setUserForm({ id: null, username: '', password: '', role: 'employee', name: '', departmentId: '' });
+  const editUser = (u) => setUserForm({ ...u, password: '' });
+  const cancelUserForm = () => setUserForm(null);
+  const saveUser = () => {
+    if (!userForm?.username?.trim() || !userForm?.name?.trim()) return;
+    const payload = {
+      username: userForm.username.trim(),
+      password: userForm.password || (users.find((x) => x.id === userForm.id)?.password) || 'pass',
+      role: userForm.role || 'employee',
+      name: userForm.name.trim(),
+      departmentId: userForm.role === 'employee' ? (userForm.departmentId || null) : null,
+    };
+    if (userForm.id) {
+      setUsers((prev) => prev.map((x) => (x.id === userForm.id ? { ...x, ...payload } : x)));
+    } else {
+      setUsers((prev) => [...prev, { id: String(Date.now()), ...payload }]);
+    }
+    setUserForm(null);
+  };
+  const deleteUser = (id) => setUsers((prev) => prev.filter((u) => u.id !== id));
+
+  // الصلاحيات: المدير العام فقط يقدر يغيّر دور أي مستخدم (موظف ↔ مشرف ↔ مدير ↔ مدير عام)
+  const setUserRole = (userId, newRole) => {
+    setUsers((prev) =>
+      prev.map((u) => (u.id === userId ? { ...u, role: newRole, departmentId: newRole === 'employee' ? u.departmentId : null } : u))
+    );
+  };
+
+  const deptName = (id) => (departments || []).find((d) => d.id === id)?.name || id;
+  const userName = (id) => (users || []).find((u) => u.id === id)?.name || id;
+
+  // الأدوار التي يظهرها المدير العادي في نموذج المستخدمين (موظف ومشرف فقط — لا مدير ولا مدير عام)
+  const allowedRolesForAdmin = ['employee', 'supervisor'];
+  const roleOptions = isSuperAdmin
+    ? ['super_admin', 'admin', 'supervisor', 'employee']
+    : allowedRolesForAdmin;
+
   return (
     <div className={styles.layout} dir="rtl">
       <aside className={styles.sidebar}>
         <h2 className={styles.sidebarTitle}>لوحة الإدارة</h2>
+        <p className={styles.roleBadge}>{ROLE_LABELS[role] || role}</p>
         <nav className={styles.tabs}>
-          {TABS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              className={`${styles.tab} ${activeTab === id ? styles.tabActive : ''}`}
-              onClick={() => setActiveTab(id)}
-            >
-              {label}
-            </button>
+          {tabs.map((tab) => (
+            <div key={tab.id}>
+              <button
+                type="button"
+                className={`${styles.tab} ${activeTab === tab.id ? styles.tabActive : ''}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+              {tab.sub && activeTab === tab.id && (
+                <div className={styles.subTabs}>
+                  {tab.sub.map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      className={`${styles.subTab} ${projectSubTab === sub.id ? styles.subTabActive : ''}`}
+                      onClick={() => setProjectSubTab(sub.id)}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </nav>
         <Link to="/" className={styles.homeLink}>الرئيسية</Link>
@@ -151,14 +511,398 @@ function AdminDashboard() {
       </aside>
 
       <main className={styles.main}>
+        {/* --- المشاريع (قائمة الحجوزات) --- */}
+        {activeTab === 'projects' && (
+          <section className={styles.section}>
+            <h3 className={styles.sectionTitle}>مشاريع</h3>
+            {role === 'employee' && (
+              <p className={styles.sectionHint}>عرض الحجوزات التي لديك مهمة معينة فيها فقط.</p>
+            )}
+            {bookingForm ? (
+              <div className={styles.formCard}>
+                <h4>تفاصيل الحجز</h4>
+                <label className={styles.field}>
+                  <span>الاسم</span>
+                  <input type="text" value={bookingForm.name} onChange={(e) => setBookingForm((f) => ({ ...f, name: e.target.value }))} placeholder="الاسم" />
+                </label>
+                <label className={styles.field}>
+                  <span>رقم الجوال / البريد</span>
+                  <input type="text" value={bookingForm.mobile || bookingForm.email} onChange={(e) => setBookingForm((f) => ({ ...f, mobile: e.target.value, email: e.target.value }))} placeholder="رقم الجوال أو البريد الإلكتروني" />
+                </label>
+                <label className={styles.field}>
+                  <span>التاريخ</span>
+                  <input type="text" value={bookingForm.date} readOnly className={styles.inputReadOnly} />
+                </label>
+                <label className={styles.field}>
+                  <span>الوقت</span>
+                  <input type="text" value={bookingForm.time || '–'} readOnly className={styles.inputReadOnly} />
+                </label>
+                <label className={styles.field}>
+                  <span>الخدمة</span>
+                  <input type="text" value={bookingForm.subject} onChange={(e) => setBookingForm((f) => ({ ...f, subject: e.target.value }))} placeholder="الخدمة" />
+                </label>
+                <label className={styles.field}>
+                  <span>الحالة</span>
+                  <select className={styles.select} value={bookingForm.status} onChange={(e) => setBookingForm((f) => ({ ...f, status: e.target.value }))}>
+                    {STATUS_OPTIONS_BOOKING.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </label>
+                <div className={styles.formActions}>
+                  <button type="button" className={styles.submitBtn} onClick={saveBooking}>حفظ</button>
+                  <button type="button" className={styles.secondaryBtn} onClick={cancelBookingForm}>إلغاء</button>
+                </div>
+              </div>
+            ) : taskForm ? (
+              <div className={styles.formCard} style={{ maxWidth: '100%' }}>
+                <h4>{taskForm.id ? 'تعديل المهمة' : 'إضافة مهمة'}</h4>
+                <div className={styles.formRow}>
+                  <label className={styles.field}>
+                    <span>اسم المهمة</span>
+                    <input
+                      type="text"
+                      value={taskForm.name}
+                      onChange={(e) => setTaskForm((f) => ({ ...f, name: e.target.value }))}
+                      placeholder="اسم المهمة"
+                    />
+                  </label>
+                  <label className={styles.field}>
+                    <span>القسم</span>
+                    <select
+                      className={styles.select}
+                      value={taskForm.departmentId || ''}
+                      onChange={(e) =>
+                        setTaskForm((f) => ({
+                          ...f,
+                          departmentId: e.target.value || null,
+                          assignedEmployeeId: null,
+                        }))
+                      }
+                    >
+                      <option value="">اختر القسم</option>
+                      {(departments || []).map((d) => (
+                        <option key={d.id} value={d.id}>{d.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label className={styles.field}>
+                  <span>الموظف المعين</span>
+                  <select
+                    className={styles.select}
+                    value={taskForm.assignedEmployeeId || ''}
+                    onChange={(e) => setTaskForm((f) => ({ ...f, assignedEmployeeId: e.target.value || null }))}
+                  >
+                    <option value="">اختر الموظف</option>
+                    {getEmployeesByDepartment(taskForm.departmentId).map((u) => (
+                      <option key={u.id} value={u.id}>{u.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className={styles.field}>
+                  <span>الوصف</span>
+                  <textarea
+                    value={taskForm.description || ''}
+                    onChange={(e) => setTaskForm((f) => ({ ...f, description: e.target.value }))}
+                    placeholder="وصف المهمة"
+                    rows={2}
+                  />
+                </label>
+                <div className={styles.formRow}>
+                  <label className={styles.field}>
+                    <span>تاريخ البداية</span>
+                    {taskForm.bookingId != null && !canManageUsers ? (
+                      <input type="text" value={taskForm.startDate || '–'} readOnly className={styles.inputReadOnly} />
+                    ) : (
+                      <input
+                        type="date"
+                        value={taskForm.startDate || ''}
+                        onChange={(e) => setTaskForm((f) => ({ ...f, startDate: e.target.value }))}
+                      />
+                    )}
+                  </label>
+                  <label className={styles.field}>
+                    <span>تاريخ النهاية</span>
+                    {taskForm.bookingId != null && !canManageUsers ? (
+                      <input type="text" value={taskForm.endDate || '–'} readOnly className={styles.inputReadOnly} />
+                    ) : (
+                      <input
+                        type="date"
+                        value={taskForm.endDate || ''}
+                        onChange={(e) => setTaskForm((f) => ({ ...f, endDate: e.target.value }))}
+                      />
+                    )}
+                  </label>
+                  <label className={styles.field}>
+                    <span>الوقت</span>
+                    {taskForm.bookingId != null && !canManageUsers ? (
+                      <input type="text" value={taskForm.time || '–'} readOnly className={styles.inputReadOnly} />
+                    ) : (
+                      <input
+                        type="time"
+                        value={taskForm.time || ''}
+                        onChange={(e) => setTaskForm((f) => ({ ...f, time: e.target.value }))}
+                      />
+                    )}
+                  </label>
+                  <label className={styles.field}>
+                    <span>الحالة</span>
+                    <select
+                      className={styles.select}
+                      value={taskForm.status}
+                      onChange={(e) => setTaskForm((f) => ({ ...f, status: e.target.value }))}
+                    >
+                      {Object.entries(TASK_STATUS_LABELS).map(([val, label]) => (
+                        <option key={val} value={val}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className={styles.formActions}>
+                  <button type="button" className={styles.submitBtn} onClick={saveTask}>حفظ</button>
+                  <button type="button" className={styles.secondaryBtn} onClick={cancelTaskForm}>إلغاء</button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>الاسم</th>
+                        <th>رقم الجوال / البريد</th>
+                        <th>التاريخ</th>
+                        <th>الوقت</th>
+                        <th>الخدمة</th>
+                        <th>الحالة</th>
+                        {canManageUsers && <th>إجراءات</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleBookings.map((b) => (
+                        <tr
+                          key={b.id}
+                          className={selectedBookingId == b.id ? styles.taskRowSelected : styles.taskRow}
+                          onClick={() => setSelectedBookingId(selectedBookingId == b.id ? null : b.id)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => e.key === 'Enter' && setSelectedBookingId(selectedBookingId == b.id ? null : b.id)}
+                        >
+                          <td>{b.name}</td>
+                          <td>{b.mobile || b.email || '–'}</td>
+                          <td>{b.date}</td>
+                          <td>{b.time || '–'}</td>
+                          <td>{b.subject}</td>
+                          <td>
+                            {canManageUsers ? (
+                              <select className={styles.select} value={b.status} onClick={(ev) => ev.stopPropagation()} onChange={(e) => updateBookingStatus(b.id, e.target.value)}>
+                                {STATUS_OPTIONS_BOOKING.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                              </select>
+                            ) : (
+                              STATUS_OPTIONS_BOOKING.find((o) => o.value === b.status)?.label || b.status
+                            )}
+                          </td>
+                          {canManageUsers && (
+                            <td onClick={(e) => e.stopPropagation()}>
+                              <button type="button" className={styles.secondaryBtn} onClick={() => editBooking(b)}>تعديل</button>
+                              <button type="button" className={styles.dangerBtn} onClick={() => deleteBooking(b.id)}>حذف</button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {visibleBookings.length === 0 && <p className={styles.empty}>{role === 'employee' ? 'لا توجد حجوزات معينة لك.' : 'لا توجد حجوزات.'}</p>}
+
+                {/* عند النقر على الحجز: تفاصيل الحجز ثم جدول إدارة المهام ثم جدول المنتجات وحجز الموارد */}
+                {selectedBooking && (
+                  <div className={styles.taskDetailPanel}>
+                    <h4 className={styles.detailPanelMainTitle}>تفاصيل الحجز</h4>
+                    <div className={styles.bookingInfoGrid}>
+                      <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الاسم</span><span>{selectedBooking.name}</span></div>
+                      <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>رقم الجوال</span><span>{selectedBooking.mobile || selectedBooking.email || '–'}</span></div>
+                      <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>التاريخ</span><span>{selectedBooking.date}</span></div>
+                      <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الوقت</span><span>{selectedBooking.time || '–'}</span></div>
+                      <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الخدمة</span><span>{selectedBooking.subject}</span></div>
+                      <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الحالة</span><span>{STATUS_OPTIONS_BOOKING.find((o) => o.value === selectedBooking.status)?.label || selectedBooking.status}</span></div>
+                    </div>
+                    {canManageUsers && (
+                      <div className={styles.formActions} style={{ marginTop: '0.75rem', marginBottom: '1.5rem' }}>
+                        <button type="button" className={styles.secondaryBtn} onClick={() => editBooking(selectedBooking)}>تعديل الحجز</button>
+                        <button type="button" className={styles.dangerBtn} onClick={() => { deleteBooking(selectedBooking.id); setSelectedBookingId(null); }}>حذف الحجز</button>
+                      </div>
+                    )}
+
+                    <div className={styles.detailBlock}>
+                    <h5 className={styles.subSectionTitle}>١. جدول إدارة المهام</h5>
+                    {linkedTask ? (
+                      <>
+                        <div className={styles.tableWrap}>
+                          <table className={styles.table}>
+                            <thead>
+                              <tr>
+                                <th>اسم المهمة</th>
+                                <th>الوصف</th>
+                                <th>القسم</th>
+                                <th>الموظف المعين</th>
+                                <th>تاريخ البدء</th>
+                                <th>تاريخ الانتهاء</th>
+                                <th>الوقت</th>
+                                <th>الحالة</th>
+                                {canAssignTasks && <th>إجراءات</th>}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              <tr>
+                                <td>{linkedTask.name}</td>
+                                <td>{(linkedTask.description || '–').slice(0, 60)}{(linkedTask.description || '').length > 60 ? '…' : ''}</td>
+                                <td>{deptName(linkedTask.departmentId)}</td>
+                                <td>{userName(linkedTask.assignedEmployeeId)}</td>
+                                <td>{linkedTask.startDate || '–'}</td>
+                                <td>{linkedTask.endDate || '–'}</td>
+                                <td>{linkedTask.time || '–'}</td>
+                                <td>
+                                  {canAssignTasks && TASK_STATUS_NEXT[linkedTask.status]?.length > 0 ? (
+                                    <select className={styles.select} value={linkedTask.status} onChange={(e) => updateTaskStatus(linkedTask.id, e.target.value)}>
+                                      <option value={linkedTask.status}>{TASK_STATUS_LABELS[linkedTask.status]}</option>
+                                      {TASK_STATUS_NEXT[linkedTask.status].map((s) => <option key={s} value={s}>{TASK_STATUS_LABELS[s]}</option>)}
+                                    </select>
+                                  ) : (
+                                    TASK_STATUS_LABELS[linkedTask.status]
+                                  )}
+                                </td>
+                                {canAssignTasks && (
+                                  <td>
+                                    <button type="button" className={styles.secondaryBtn} onClick={() => editTask(linkedTask)}>تعديل</button>
+                                    <button type="button" className={styles.dangerBtn} onClick={() => deleteTask(linkedTask.id)}>حذف</button>
+                                  </td>
+                                )}
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    ) : canAssignTasks ? (
+                      <button type="button" className={styles.addBtn} onClick={() => addTask(selectedBookingId)}>إضافة مهمة لهذا الحجز</button>
+                    ) : (
+                      <p className={styles.empty}>لا توجد مهمة مرتبطة بهذا الحجز بعد.</p>
+                    )}
+                    </div>
+
+                    <div className={styles.detailBlock}>
+                    <h5 className={styles.subSectionTitle}>٢. جدول المنتجات وحجز الموارد</h5>
+                    {linkedTask ? (
+                      <>
+                        {!linkedTask.startDate && <p className={styles.empty}>حدد تاريخ البدء للمهمة أولاً لعرض حالة المنتجات.</p>}
+                        {linkedTask.startDate && (
+                          <div className={styles.productSliderWrap}>
+                            <div className={styles.productSlider} role="list">
+                              {(resources || []).map((prod) => {
+                                const liveStatus = getProductLiveStatus(prod.id, linkedTask);
+                                const isSelected = (productSelections || []).some((s) => s.taskId === linkedTask.id && s.productId === prod.id);
+                                const statusLabel = liveStatus === 'available' ? 'متوفر' : liveStatus === 'booked_this_date' ? 'تم حجزه في هذا التاريخ' : 'غير متاح';
+                                const isDisabled = liveStatus !== 'available' && !isSelected;
+                                return (
+                                  <div key={prod.id} className={`${styles.productCard} ${isDisabled ? styles.productCardDisabled : ''}`} role="listitem">
+                                    <div className={styles.productCardName}>{prod.name}</div>
+                                    <div className={styles.productCardStatus}>{statusLabel}</div>
+                                    {canEditProductSelection && (
+                                      <label className={styles.productCardCheck}>
+                                        <input
+                                          type="checkbox"
+                                          checked={isSelected}
+                                          disabled={liveStatus === 'booked_this_date' && !isSelected}
+                                          onChange={() => toggleProductSelection(linkedTask.id, prod.id, linkedTask)}
+                                          aria-label={`حجز ${prod.name}`}
+                                        />
+                                        <span>حجز</span>
+                                      </label>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        <h6 className={styles.subSectionTitle}>صندوق ملاحظات خاص</h6>
+                        {taskDetailComments.length > 0 && (
+                          <ul className={styles.commentList}>
+                            {taskDetailComments.map((c) => (
+                              <li key={c.id}>{userName(c.userId)}: {c.comment} <span className={styles.meta}>{new Date(c.createdAt).toLocaleString('ar-SA')}</span></li>
+                            ))}
+                          </ul>
+                        )}
+                        {canEditProductSelection && (
+                          <>
+                            <textarea className={styles.commentInput} value={privateComment} onChange={(e) => setPrivateComment(e.target.value)} placeholder="ملاحظاتك الخاصة..." rows={2} />
+                            <button type="button" className={styles.secondaryBtn} onClick={savePrivateComment}>حفظ التعليق</button>
+                          </>
+                        )}
+
+                        <h6 className={styles.subSectionTitle}>نظام طلبات الدعم — إنشاء مهمة/بلاغ للمشرف</h6>
+                        {canEditProductSelection && (
+                          <>
+                            <button type="button" className={styles.secondaryBtn} onClick={() => createRequestForSupervisor('missing_product')}>المنتج غير موجود</button>
+                            <button type="button" className={styles.secondaryBtn} onClick={() => createRequestForSupervisor('product_booked')}>المنتج محجوز في هذا التاريخ</button>
+                          </>
+                        )}
+                        {taskDetailRequests.length > 0 && (
+                          <div className={styles.requestList}>
+                            <strong>طلبات سابقة:</strong>
+                            {taskDetailRequests.map((r) => (
+                              <div key={r.id}>{r.type === 'missing_product' ? 'منتج غير موجود' : 'منتج محجوز'} — {r.message} <span className={styles.meta}>{new Date(r.createdAt).toLocaleString('ar-SA')}</span></div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
+                          <p className={styles.acknowledgeText}>
+                            أقر بأنني سأحافظ على المعدات والمنتجات المستلمة أو التي سوف أستلمها قريباً، وأستخدمها بالشكل الصحيح، وأستعيدها في التاريخ والوقت المحددين دون تأخير. وأتحمل مسؤولية أي تلف أو فقدان يلحق بها بسبب إهمالي أو سوء الاستخدام.
+                          </p>
+                          <label className={styles.acknowledgeCheck}>
+                            <input
+                              type="checkbox"
+                              checked={taskDetailAcknowledged}
+                              onChange={(e) => setTaskDetailAcknowledged(e.target.checked)}
+                            />
+                            <span>أقر بما أعلاه</span>
+                          </label>
+                          <button
+                            type="button"
+                            className={styles.submitBtn}
+                            disabled={!taskDetailAcknowledged}
+                            onClick={() => setSelectedBookingId(null)}
+                          >
+                            تم
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <p className={styles.empty}>أضف مهمة مرتبطة بالحجز أولاً لتفعيل جدول المنتجات وحجز الموارد.</p>
+                    )}
+                    {!linkedTask && (
+                      <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
+                        <button type="button" className={styles.submitBtn} onClick={() => setSelectedBookingId(null)}>
+                          تم
+                        </button>
+                      </div>
+                    )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+        {/* --- Services (unchanged) --- */}
         {activeTab === 'services' && (
           <section className={styles.section}>
-            <h3 className={styles.sectionTitle}>إدارة الفعاليات والخدمات (ماذا نقدم؟)</h3>
-            <p className={styles.sectionHint}>الخدمات تظهر في قسم «ماذا نقدم؟» — أضف فعاليات جديدة أو عدّل الموجودة.</p>
+            <h3 className={styles.sectionTitle}>إدارة الفعاليات والخدمات</h3>
             {!serviceForm ? (
               <>
-                <button type="button" className={styles.addBtn} onClick={addService} style={{ marginBottom: '1rem' }}>إضافة فعالية</button>
-                {services.length === 0 && <p className={styles.empty}>لا توجد فعاليات. أضف من الزر أعلاه.</p>}
+                <button type="button" className={styles.addBtn} onClick={addService}>إضافة فعالية</button>
                 <ul className={styles.list}>
                   {services.map((s) => (
                     <li key={s.id} className={styles.listItem}>
@@ -176,9 +920,7 @@ function AdminDashboard() {
                     </li>
                   ))}
                 </ul>
-
-                <h4 className={styles.subSectionTitle}>معرض الأعمال (أعمال التصوير والتوثيق)</h4>
-                <p className={styles.sectionHint}>إضافة صور أو تغييرها أو حذفها. تظهر تحت زر «عرض الأعمال».</p>
+                <h4 className={styles.subSectionTitle}>معرض الأعمال</h4>
                 <input ref={galleryFileRef} type="file" accept="image/*" onChange={onGalleryImageChange} className={styles.hiddenInput} aria-hidden />
                 <div className={styles.galleryAdminGrid}>
                   {galleryList.map((item, idx) => (
@@ -191,23 +933,17 @@ function AdminDashboard() {
                     </div>
                   ))}
                 </div>
-                <button type="button" className={styles.secondaryBtn} onClick={triggerGalleryAdd} style={{ marginTop: '0.5rem' }}>
-                  إضافة صورة
-                </button>
-
-                <h4 className={styles.subSectionTitle}>عرض الفعاليات (محتوى زر «عرض الفعاليات»)</h4>
-                <p className={styles.sectionHint}>إضافة فعاليات أو تعديلها أو حذفها. تظهر عند النقر على «عرض الفعاليات» في البطاقة الأولى.</p>
+                <button type="button" className={styles.secondaryBtn} onClick={triggerGalleryAdd}>إضافة صورة</button>
+                <h4 className={styles.subSectionTitle}>عرض الفعاليات</h4>
                 {!virtualEventForm ? (
                   <>
-                    <button type="button" className={styles.addBtn} onClick={addVirtualEvent} style={{ marginBottom: '1rem' }}>إضافة فعالية</button>
+                    <button type="button" className={styles.addBtn} onClick={addVirtualEvent}>إضافة فعالية</button>
                     <ul className={styles.list}>
                       {(virtualEventsItems || []).map((item) => (
                         <li key={item.id} className={styles.listItem}>
                           <div className={styles.listItemContent}>
                             {item.image && <img src={item.image} alt="" className={styles.listThumb} />}
-                            <div>
-                              <strong>{item.title}</strong>
-                            </div>
+                            <div><strong>{item.title}</strong></div>
                           </div>
                           <div className={styles.actions}>
                             <button type="button" className={styles.secondaryBtn} onClick={() => editVirtualEvent(item)}>تعديل</button>
@@ -216,7 +952,6 @@ function AdminDashboard() {
                         </li>
                       ))}
                     </ul>
-                    {(virtualEventsItems || []).length === 0 && <p className={styles.empty}>لا توجد فعاليات. أضف من الزر أعلاه.</p>}
                   </>
                 ) : (
                   <div className={styles.formCard}>
@@ -228,16 +963,16 @@ function AdminDashboard() {
                     <div className={styles.field}>
                       <span>الصورة</span>
                       <input ref={virtualEventFileRef} type="file" accept="image/*" onChange={onVirtualEventImageChange} className={styles.hiddenInput} aria-hidden />
-                    {virtualEventForm.image ? (
+                      {virtualEventForm.image ? (
                         <div className={styles.imageRow}>
                           <img src={virtualEventForm.image} alt="" className={styles.previewImg} />
                           <div className={styles.imageActions}>
-                            <button type="button" className={styles.secondaryBtn} onClick={triggerVirtualEventFile}>تغيير الصورة</button>
-                            <button type="button" className={styles.dangerBtn} onClick={removeVirtualEventImage}>إزالة الصورة</button>
+                            <button type="button" className={styles.secondaryBtn} onClick={() => virtualEventFileRef.current?.click()}>تغيير</button>
+                            <button type="button" className={styles.dangerBtn} onClick={removeVirtualEventImage}>إزالة</button>
                           </div>
                         </div>
                       ) : (
-                        <button type="button" className={styles.secondaryBtn} onClick={triggerVirtualEventFile}>اختر صورة</button>
+                        <button type="button" className={styles.secondaryBtn} onClick={() => virtualEventFileRef.current?.click()}>اختر صورة</button>
                       )}
                     </div>
                     <div className={styles.formActions}>
@@ -248,60 +983,44 @@ function AdminDashboard() {
                 )}
               </>
             ) : (
-              <div className={styles.formCard}>
-                <h4>{serviceForm.id ? `تعديل الخدمة: ${serviceForm.title || 'بدون عنوان'}` : 'إضافة فعالية'}</h4>
-                <label className={styles.field}>
-                  <span>اسم الفعالية / الخدمة</span>
-                  <input
-                    type="text"
-                    value={serviceForm.title}
-                    onChange={(e) => setServiceForm((f) => ({ ...f, title: e.target.value }))}
-                    placeholder="عنوان الخدمة"
-                  />
-                </label>
-                <label className={styles.field}>
-                  <span>النص تحت العنوان</span>
-                  <textarea
-                    value={serviceForm.desc}
-                    onChange={(e) => setServiceForm((f) => ({ ...f, desc: e.target.value }))}
-                    placeholder="وصف الخدمة"
-                    rows={3}
-                  />
-                </label>
-                <div className={styles.field}>
-                  <span>الصورة</span>
-                  {serviceForm.customImage ? (
-                    <div className={styles.imageRow}>
-                      <img src={serviceForm.customImage} alt="" className={styles.previewImg} />
-                      <div className={styles.imageActions}>
-                        <input
-                          ref={serviceFileRef}
-                          type="file"
-                          accept="image/*"
-                          onChange={onServiceImageChange}
-                          className={styles.hiddenInput}
-                          aria-label="تغيير الصورة"
-                        />
-                        <button type="button" className={styles.secondaryBtn} onClick={triggerServiceFile}>تغيير الصورة</button>
-                        <button type="button" className={styles.dangerBtn} onClick={removeServiceImage}>إزالة الصورة</button>
+                <div className={styles.formCard}>
+                  <h4>{serviceForm.id ? 'تعديل الخدمة' : 'إضافة فعالية'}</h4>
+                  <label className={styles.field}>
+                    <span>اسم الفعالية</span>
+                    <input type="text" value={serviceForm.title} onChange={(e) => setServiceForm((f) => ({ ...f, title: e.target.value }))} placeholder="عنوان الخدمة" />
+                  </label>
+                  <label className={styles.field}>
+                    <span>الوصف</span>
+                    <textarea value={serviceForm.desc} onChange={(e) => setServiceForm((f) => ({ ...f, desc: e.target.value }))} placeholder="وصف الخدمة" rows={3} />
+                  </label>
+                  <div className={styles.field}>
+                    <span>الصورة</span>
+                    {serviceForm.customImage ? (
+                      <div className={styles.imageRow}>
+                        <img src={serviceForm.customImage} alt="" className={styles.previewImg} />
+                        <div className={styles.imageActions}>
+                          <input ref={serviceFileRef} type="file" accept="image/*" onChange={onServiceImageChange} className={styles.hiddenInput} aria-hidden />
+                          <button type="button" className={styles.secondaryBtn} onClick={triggerServiceFile}>تغيير</button>
+                          <button type="button" className={styles.dangerBtn} onClick={removeServiceImage}>إزالة</button>
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <>
-                      <input ref={serviceFileRef} type="file" accept="image/*" onChange={onServiceImageChange} className={styles.hiddenInput} aria-hidden />
-                      <button type="button" className={styles.secondaryBtn} onClick={triggerServiceFile}>اختر صورة</button>
-                    </>
-                  )}
+                    ) : (
+                      <>
+                        <input ref={serviceFileRef} type="file" accept="image/*" onChange={onServiceImageChange} className={styles.hiddenInput} aria-hidden />
+                        <button type="button" className={styles.secondaryBtn} onClick={triggerServiceFile}>اختر صورة</button>
+                      </>
+                    )}
+                  </div>
+                  <div className={styles.formActions}>
+                    <button type="button" className={styles.submitBtn} onClick={saveService}>حفظ</button>
+                    <button type="button" className={styles.secondaryBtn} onClick={cancelServiceForm}>إلغاء</button>
+                  </div>
                 </div>
-                <div className={styles.formActions}>
-                  <button type="button" className={styles.submitBtn} onClick={saveService}>حفظ</button>
-                  <button type="button" className={styles.secondaryBtn} onClick={cancelServiceForm}>إلغاء</button>
-                </div>
-              </div>
-            )}
+              )}
           </section>
         )}
 
+        {/* --- Blog --- */}
         {activeTab === 'blog' && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>إدارة المدونة</h3>
@@ -325,77 +1044,33 @@ function AdminDashboard() {
                     </li>
                   ))}
                 </ul>
-                {articles.length === 0 && <p className={styles.empty}>لا توجد مقالات.</p>}
               </>
             ) : (
               <div className={styles.formCard}>
                 <h4>{articleForm.id ? 'تعديل مقال' : 'إضافة مقال'}</h4>
                 <label className={styles.field}>
                   <span>العنوان</span>
-                  <input
-                    type="text"
-                    value={articleForm.title}
-                    onChange={(e) => setArticleForm((f) => ({ ...f, title: e.target.value }))}
-                    placeholder="عنوان المقال"
-                  />
+                  <input type="text" value={articleForm.title} onChange={(e) => setArticleForm((f) => ({ ...f, title: e.target.value }))} placeholder="عنوان المقال" />
                 </label>
                 <label className={styles.field}>
                   <span>التصنيف</span>
-                  <input
-                    type="text"
-                    value={articleForm.category}
-                    onChange={(e) => setArticleForm((f) => ({ ...f, category: e.target.value }))}
-                    placeholder="مثال: نصائح"
-                  />
+                  <input type="text" value={articleForm.category} onChange={(e) => setArticleForm((f) => ({ ...f, category: e.target.value }))} placeholder="التصنيف" />
                 </label>
                 <label className={styles.field}>
                   <span>التاريخ</span>
-                  <input
-                    type="text"
-                    value={articleForm.date}
-                    onChange={(e) => setArticleForm((f) => ({ ...f, date: e.target.value }))}
-                    placeholder="مثال: ٢٠٢٤"
-                  />
+                  <input type="text" value={articleForm.date} onChange={(e) => setArticleForm((f) => ({ ...f, date: e.target.value }))} placeholder="التاريخ" />
                 </label>
                 <label className={styles.field}>
                   <span>المقتطف</span>
-                  <textarea
-                    value={articleForm.snippet}
-                    onChange={(e) => setArticleForm((f) => ({ ...f, snippet: e.target.value }))}
-                    placeholder="نبذة قصيرة تظهر في البطاقة"
-                    rows={3}
-                  />
+                  <textarea value={articleForm.snippet} onChange={(e) => setArticleForm((f) => ({ ...f, snippet: e.target.value }))} placeholder="نبذة" rows={3} />
                 </label>
                 <label className={styles.field}>
-                  <span>المحتوى (نص المقال الكامل)</span>
-                  <textarea
-                    value={articleForm.content || ''}
-                    onChange={(e) => setArticleForm((f) => ({ ...f, content: e.target.value }))}
-                    placeholder="نص المقال الكامل يظهر في صفحة المدونة"
-                    rows={8}
-                  />
+                  <span>المحتوى</span>
+                  <textarea value={articleForm.content || ''} onChange={(e) => setArticleForm((f) => ({ ...f, content: e.target.value }))} placeholder="نص المقال" rows={8} />
                 </label>
                 <div className={styles.field}>
                   <span>الصورة</span>
-                  {articleForm.image ? (
-                    <div className={styles.imageRow}>
-                      <img src={articleForm.image} alt="" className={styles.previewImg} />
-                      <div className={styles.imageActions}>
-                        <input
-                          ref={articleFileRef}
-                          type="file"
-                          accept="image/*"
-                          onChange={onArticleImageChange}
-                          className={styles.hiddenInput}
-                          aria-label="تغيير الصورة"
-                        />
-                        <button type="button" className={styles.secondaryBtn} onClick={triggerArticleFile}>تغيير الصورة</button>
-                        <button type="button" className={styles.dangerBtn} onClick={removeArticleImage}>إزالة الصورة</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <input type="file" accept="image/*" onChange={onArticleImageChange} />
-                  )}
+                  <input type="file" accept="image/*" onChange={onArticleImageChange} />
                 </div>
                 <div className={styles.formActions}>
                   <button type="button" className={styles.submitBtn} onClick={saveArticle}>حفظ</button>
@@ -405,9 +1080,206 @@ function AdminDashboard() {
             )}
           </section>
         )}
+
+        {/* --- Departments (Admin only) --- */}
+        {activeTab === 'departments' && canManageDepartments && (
+          <section className={styles.section}>
+            <h3 className={styles.sectionTitle}>الأقسام</h3>
+            {!departmentForm ? (
+              <>
+                <button type="button" className={styles.addBtn} onClick={addDepartment}>إضافة قسم</button>
+                <ul className={styles.list}>
+                  {(departments || []).map((d) => (
+                    <li key={d.id} className={styles.listItem}>
+                      <span><strong>{d.name}</strong></span>
+                      <div className={styles.actions}>
+                        <button type="button" className={styles.secondaryBtn} onClick={() => editDepartment(d)}>تعديل</button>
+                        <button type="button" className={styles.dangerBtn} onClick={() => deleteDepartment(d.id)}>حذف</button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <div className={styles.formCard}>
+                <h4>{departmentForm.id ? 'تعديل القسم' : 'إضافة قسم'}</h4>
+                <label className={styles.field}>
+                  <span>اسم القسم</span>
+                  <input type="text" value={departmentForm.name} onChange={(e) => setDepartmentForm((f) => ({ ...f, name: e.target.value }))} placeholder="اسم القسم" />
+                </label>
+                <div className={styles.formActions}>
+                  <button type="button" className={styles.submitBtn} onClick={saveDepartment}>حفظ</button>
+                  <button type="button" className={styles.secondaryBtn} onClick={cancelDepartmentForm}>إلغاء</button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* --- Products (Admin only) --- */}
+        {activeTab === 'products' && canManageProducts && (
+          <section className={styles.section}>
+            <h3 className={styles.sectionTitle}>المنتجات</h3>
+            {!productForm ? (
+              <>
+                <button type="button" className={styles.addBtn} onClick={addProduct}>إضافة منتج</button>
+                <ul className={styles.list}>
+                  {(resources || []).map((p) => (
+                    <li key={p.id} className={styles.listItem}>
+                      <span><strong>{p.name}</strong> <span className={styles.meta}>({p.category})</span></span>
+                      <div className={styles.actions}>
+                        <button type="button" className={styles.secondaryBtn} onClick={() => editProduct(p)}>تعديل</button>
+                        <button type="button" className={styles.dangerBtn} onClick={() => deleteProduct(p.id)}>حذف</button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <div className={styles.formCard}>
+                <h4>{productForm.id ? 'تعديل المنتج' : 'إضافة منتج'}</h4>
+                <label className={styles.field}>
+                  <span>اسم المنتج</span>
+                  <input type="text" value={productForm.name} onChange={(e) => setProductForm((f) => ({ ...f, name: e.target.value }))} placeholder="اسم المنتج" />
+                </label>
+                <label className={styles.field}>
+                  <span>الفئة</span>
+                  <select
+                    className={styles.select}
+                    value={productForm.category || 'photo'}
+                    onChange={(e) => setProductForm((f) => ({ ...f, category: e.target.value }))}
+                  >
+                    <option value="photo">تصوير</option>
+                    <option value="editing">مونتاج</option>
+                    <option value="design">تصميم</option>
+                    <option value="events">فعاليات</option>
+                  </select>
+                </label>
+                <div className={styles.formActions}>
+                  <button type="button" className={styles.submitBtn} onClick={saveProduct}>حفظ</button>
+                  <button type="button" className={styles.secondaryBtn} onClick={cancelProductForm}>إلغاء</button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* --- Users (Admin only) --- */}
+        {activeTab === 'users' && canManageUsers && (
+          <section className={styles.section}>
+            <h3 className={styles.sectionTitle}>الموظفين</h3>
+            {!userForm ? (
+              <>
+                <button type="button" className={styles.addBtn} onClick={addUser}>إضافة موظف</button>
+                <ul className={styles.list}>
+                  {(users || []).map((u) => (
+                    <li key={u.id} className={styles.listItem}>
+                      <span><strong>{u.name}</strong> ({u.username}) — {ROLE_LABELS[u.role] || u.role} {u.departmentId ? ` — ${deptName(u.departmentId)}` : ''}</span>
+                      <div className={styles.actions}>
+                        <button type="button" className={styles.secondaryBtn} onClick={() => editUser(u)}>تعديل</button>
+                        <button type="button" className={styles.dangerBtn} onClick={() => deleteUser(u.id)}>حذف</button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <div className={styles.formCard}>
+                <h4>{userForm.id ? 'تعديل موظف' : 'إضافة موظف'}</h4>
+                <label className={styles.field}>
+                  <span>اسم المستخدم (لتسجيل الدخول)</span>
+                  <input type="text" value={userForm.username} onChange={(e) => setUserForm((f) => ({ ...f, username: e.target.value }))} placeholder="username" />
+                </label>
+                <label className={styles.field}>
+                  <span>كلمة السر {userForm.id && '(اتركها فارغة للإبقاء على الحالية)'}</span>
+                  <input type="password" value={userForm.password || ''} onChange={(e) => setUserForm((f) => ({ ...f, password: e.target.value }))} placeholder="كلمة السر" />
+                </label>
+                <label className={styles.field}>
+                  <span>الاسم المعروض</span>
+                  <input type="text" value={userForm.name} onChange={(e) => setUserForm((f) => ({ ...f, name: e.target.value }))} placeholder="الاسم" />
+                </label>
+                <label className={styles.field}>
+                  <span>الدور</span>
+                  <select
+                    className={styles.select}
+                    value={userForm.role || 'employee'}
+                    onChange={(e) => setUserForm((f) => ({ ...f, role: e.target.value, departmentId: e.target.value === 'employee' ? f.departmentId : null }))}
+                  >
+                    {roleOptions.map((r) => (
+                      <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
+                    ))}
+                  </select>
+                  {!isSuperAdmin && (
+                    <span className={styles.fieldHint}>المدير العادي لا يستطيع تعيين مدير أو مدير عام — فقط موظف أو مشرف.</span>
+                  )}
+                </label>
+                {userForm.role === 'employee' && (
+                  <label className={styles.field}>
+                    <span>القسم</span>
+                    <select
+                      className={styles.select}
+                      value={userForm.departmentId || ''}
+                      onChange={(e) => setUserForm((f) => ({ ...f, departmentId: e.target.value || null }))}
+                    >
+                      <option value="">بدون قسم</option>
+                      {(departments || []).map((d) => (
+                        <option key={d.id} value={d.id}>{d.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <div className={styles.formActions}>
+                  <button type="button" className={styles.submitBtn} onClick={saveUser}>حفظ</button>
+                  <button type="button" className={styles.secondaryBtn} onClick={cancelUserForm}>إلغاء</button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* --- الصلاحيات: للمدير العام فقط — تغيير دور أي مستخدم (موظف / مشرف / مدير / مدير عام) --- */}
+        {activeTab === 'permissions' && isSuperAdmin && (
+          <section className={styles.section}>
+            <h3 className={styles.sectionTitle}>الصلاحيات</h3>
+            <p className={styles.sectionHint}>
+              يمكنك هنا تغيير دور أي مستخدم: موظف، مشرف، مدير، أو مدير عام. التغيير يُحفظ فوراً.
+            </p>
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>الاسم</th>
+                    <th>اسم الدخول</th>
+                    <th>الدور الحالي</th>
+                    <th>تغيير الدور</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(users || []).map((u) => (
+                    <tr key={u.id}>
+                      <td><strong>{u.name}</strong></td>
+                      <td>{u.username}</td>
+                      <td>{ROLE_LABELS[u.role] || u.role}</td>
+                      <td>
+                        <select
+                          className={styles.select}
+                          value={u.role}
+                          onChange={(e) => setUserRole(u.id, e.target.value)}
+                        >
+                          <option value="super_admin">{ROLE_LABELS.super_admin}</option>
+                          <option value="admin">{ROLE_LABELS.admin}</option>
+                          <option value="supervisor">{ROLE_LABELS.supervisor}</option>
+                          <option value="employee">{ROLE_LABELS.employee}</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
       </main>
     </div>
   );
 }
-
-export default AdminDashboard;

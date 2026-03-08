@@ -315,6 +315,14 @@
   color: var(--text-primary);
 }
 
+.fieldHint {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin-top: 0.35rem;
+  font-weight: normal;
+}
+
 .field input[type="text"],
 .field input[type="email"],
 .field textarea {
@@ -335,6 +343,12 @@
 .field textarea {
   resize: vertical;
   min-height: 80px;
+}
+
+.inputReadOnly {
+  background: var(--bg-card) !important;
+  color: var(--text-secondary);
+  cursor: default;
 }
 
 .imageRow {
@@ -387,6 +401,377 @@
 
 .submitBtn:hover {
   background: var(--accent-btn-hover);
+}
+
+.submitBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.bookingLayout {
+  display: grid;
+  grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: flex-start;
+}
+
+.resourcePanel {
+  background: var(--bg-white);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-soft);
+  padding: 1.5rem;
+}
+
+.fieldGroup {
+  margin-top: 0.5rem;
+}
+
+.resourceCategory {
+  margin-top: 1.25rem;
+}
+
+.resourceCategoryTitle {
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+}
+
+.resourceGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.resourceCard {
+  border-radius: var(--radius);
+  border: 1px solid var(--border-light);
+  padding: 0.75rem;
+  background: var(--bg-card);
+}
+
+.resourceHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.resourceName {
+  font-weight: 600;
+}
+
+.resourceStatus {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.resourceBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.inlineField {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.inlineField input {
+  flex: 1;
+  padding: 0.35rem 0.5rem;
+  font-family: var(--font);
+  font-size: 0.85rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-light);
+}
+
+.resourceActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.conflictText {
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  color: #b91c1c;
+}
+
+.infoText {
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.checkItem {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-light);
+  background: var(--bg-card);
+  cursor: pointer;
+}
+
+.checkItemDisabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.checkMain {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.checkMain input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+}
+
+.checkLabel {
+  font-size: 0.9rem;
+}
+
+.checkStatus {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.roleBadge {
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.7);
+  margin: -0.25rem 0 0.5rem 0;
+  padding: 0 0.5rem;
+}
+
+.subTabs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0.25rem 0 0.5rem 0.5rem;
+}
+
+.subTab {
+  text-align: right;
+  padding: 0.5rem 0.75rem;
+  font-family: var(--font);
+  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.05);
+  border: none;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.subTab:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.subTabActive { background: rgba(255, 255, 255, 0.2); color: #fff; }
+
+.taskRow {
+  cursor: pointer;
+}
+.taskRow:hover {
+  background: var(--bg-card) !important;
+}
+.taskRowSelected {
+  cursor: pointer;
+  background: var(--bg-card) !important;
+  outline: 2px solid var(--accent-btn);
+}
+
+.formRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 1rem;
+}
+
+.taskDetailPanel {
+  margin-top: 1.5rem;
+  padding: 1.5rem;
+  background: var(--bg-white);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-soft);
+}
+.taskDetailPanel h4 { margin: 0 0 1rem 0; }
+.taskDetailPanel h5 { margin: 1.25rem 0 0.5rem 0; }
+.taskDetailPanel p { margin: 0.5rem 0; }
+
+.detailPanelMainTitle {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 1rem 0;
+}
+
+.bookingInfoGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.bookingInfoItem {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.bookingInfoLabel {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: none;
+}
+
+.detailBlock {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border-light);
+}
+
+.productRowDisabled {
+  opacity: 0.65;
+  background: var(--bg-card);
+}
+
+/* سلايدر المنتجات */
+.productSliderWrap {
+  margin: 1rem 0;
+  overflow: hidden;
+}
+
+.productSlider {
+  display: flex;
+  gap: 1rem;
+  overflow-x: auto;
+  padding: 0.5rem 0 1rem;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+}
+
+.productSlider::-webkit-scrollbar {
+  height: 8px;
+}
+
+.productSlider::-webkit-scrollbar-track {
+  background: var(--bg-card);
+  border-radius: 4px;
+}
+
+.productSlider::-webkit-scrollbar-thumb {
+  background: var(--border-light);
+  border-radius: 4px;
+}
+
+.productCard {
+  flex: 0 0 200px;
+  scroll-snap-align: start;
+  background: var(--bg-white);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  box-shadow: var(--shadow-soft);
+}
+
+.productCardDisabled {
+  opacity: 0.7;
+  background: var(--bg-card);
+}
+
+.productCardName {
+  font-weight: 700;
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+
+.productCardStatus {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.productCardCheck {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.productCardCheck input {
+  cursor: pointer;
+}
+
+.acknowledgeText {
+  font-size: 0.9rem;
+  color: var(--text-primary);
+  margin: 0 0 0.75rem 0;
+  line-height: 1.6;
+  font-weight: 500;
+}
+
+.acknowledgeCheck {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  margin-bottom: 1rem;
+  cursor: pointer;
+}
+
+.acknowledgeCheck input {
+  cursor: pointer;
+}
+
+.commentList {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0;
+}
+.commentList li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border-light);
+  font-size: 0.9rem;
+}
+
+.commentInput {
+  width: 100%;
+  padding: 0.65rem 1rem;
+  font-family: var(--font);
+  font-size: 1rem;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+  margin-top: 0.5rem;
+  resize: vertical;
+  min-height: 60px;
+}
+
+.requestList {
+  margin-top: 1rem;
+  padding: 0.75rem;
+  background: var(--bg-card);
+  border-radius: var(--radius);
+  font-size: 0.9rem;
+}
+.requestList div { margin: 0.35rem 0; }
+
+@media (max-width: 900px) {
+  .bookingLayout {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 768px) {

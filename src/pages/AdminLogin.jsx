@@ -20,16 +20,19 @@ export default function AdminLogin() {
     return null;
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setLoading(true);
-    const ok = login(username.trim(), password);
-    setLoading(false);
-    if (ok) {
-      navigate(from, { replace: true });
-    } else {
-      setError('الاسم أو كلمة السر غير صحيحة.');
+    try {
+      const ok = await login(username.trim(), password);
+      if (ok) {
+        navigate(from, { replace: true });
+      } else {
+        setError('الاسم أو كلمة السر غير صحيحة.');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 

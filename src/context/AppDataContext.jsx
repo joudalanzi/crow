@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { loadDataFromStorage, saveDataToStorage, loadDataFromLocalStorage } from '../utils/appStorage';
 
 const STORAGE_KEY = 'ghuraab_app_data';
 
@@ -112,78 +113,46 @@ const defaultProductSelections = []; // { id, taskId, productId, startDate, endD
 const defaultTaskComments = []; // { id, taskId, userId, comment, isPrivate, createdAt }
 const defaultEmployeeRequests = []; // { id, taskId, type: 'missing_product'|'product_booked', productId?, message, status, createdAt }
 
-function loadData() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return {
-        services: defaultServices,
-        articles: defaultArticles,
-        bookings: defaultBookings,
-        galleryImages: defaultGalleryImages,
-        virtualEventsItems: defaultVirtualEventsItems,
-        resources: defaultResources,
-        resourceBookings: defaultResourceBookings,
-        resourceRequests: defaultResourceRequests,
-        departments: defaultDepartments,
-        users: defaultUsers,
-        tasks: defaultTasks,
-        productSelections: defaultProductSelections,
-        taskComments: defaultTaskComments,
-        employeeRequests: defaultEmployeeRequests,
-      };
-    }
-    const parsed = JSON.parse(raw);
-    const services = Array.isArray(parsed.services) && parsed.services.length > 0
-      ? parsed.services
-      : defaultServices;
-    const galleryImages = Array.isArray(parsed.galleryImages) && parsed.galleryImages.length > 0 ? parsed.galleryImages : defaultGalleryImages;
-    const virtualEventsItems = Array.isArray(parsed.virtualEventsItems) ? parsed.virtualEventsItems : defaultVirtualEventsItems;
-    const parsedResources = Array.isArray(parsed.resources) ? parsed.resources : [];
-    const hasNewCategories = parsedResources.some((r) => ['photo', 'editing', 'design', 'events'].includes(r?.category));
-    const resources = hasNewCategories && parsedResources.length > 0 ? parsedResources : defaultResources;
-    const resourceBookings = Array.isArray(parsed.resourceBookings) ? parsed.resourceBookings : defaultResourceBookings;
-    const resourceRequests = Array.isArray(parsed.resourceRequests) ? parsed.resourceRequests : defaultResourceRequests;
-    const departments = Array.isArray(parsed.departments) && parsed.departments.length > 0 ? parsed.departments : defaultDepartments;
-    const users = Array.isArray(parsed.users) && parsed.users.length > 0 ? parsed.users : defaultUsers;
-    const tasks = Array.isArray(parsed.tasks) ? parsed.tasks : defaultTasks;
-    const productSelections = Array.isArray(parsed.productSelections) ? parsed.productSelections : defaultProductSelections;
-    const taskComments = Array.isArray(parsed.taskComments) ? parsed.taskComments : defaultTaskComments;
-    const employeeRequests = Array.isArray(parsed.employeeRequests) ? parsed.employeeRequests : defaultEmployeeRequests;
-    return {
-      services,
-      articles: Array.isArray(parsed.articles) ? parsed.articles : defaultArticles,
-      bookings: Array.isArray(parsed.bookings) ? parsed.bookings : defaultBookings,
-      galleryImages,
-      virtualEventsItems,
-      resources,
-      resourceBookings,
-      resourceRequests,
-      departments,
-      users,
-      tasks,
-      productSelections,
-      taskComments,
-      employeeRequests,
-    };
-  } catch (_) {
-    return {
-      services: defaultServices,
-      articles: defaultArticles,
-      bookings: defaultBookings,
-      galleryImages: defaultGalleryImages,
-      virtualEventsItems: defaultVirtualEventsItems,
-      resources: defaultResources,
-      resourceBookings: defaultResourceBookings,
-      resourceRequests: defaultResourceRequests,
-      departments: defaultDepartments,
-      users: defaultUsers,
-      tasks: defaultTasks,
-      productSelections: defaultProductSelections,
-      taskComments: defaultTaskComments,
-      employeeRequests: defaultEmployeeRequests,
-    };
-  }
+function getDefaultData() {
+  return {
+    services: defaultServices,
+    articles: defaultArticles,
+    bookings: defaultBookings,
+    galleryImages: defaultGalleryImages,
+    virtualEventsItems: defaultVirtualEventsItems,
+    resources: defaultResources,
+    resourceBookings: defaultResourceBookings,
+    resourceRequests: defaultResourceRequests,
+    departments: defaultDepartments,
+    users: defaultUsers,
+    tasks: defaultTasks,
+    productSelections: defaultProductSelections,
+    taskComments: defaultTaskComments,
+    employeeRequests: defaultEmployeeRequests,
+  };
+}
+
+// نستخدم البيانات المحفوظة إن وُجدت (حتى لو مصفوفة فاضية)؛ الافتراضي فقط عند الغياب أو عدم الصلاحية
+function mergeLoadedData(parsed) {
+  if (!parsed || typeof parsed !== 'object') return getDefaultData();
+  const parsedResources = Array.isArray(parsed.resources) ? parsed.resources : [];
+  const hasNewCategories = parsedResources.some((r) => ['photo', 'editing', 'design', 'events'].includes(r?.category));
+  return {
+    services: Array.isArray(parsed.services) ? parsed.services : defaultServices,
+    articles: Array.isArray(parsed.articles) ? parsed.articles : defaultArticles,
+    bookings: Array.isArray(parsed.bookings) ? parsed.bookings : defaultBookings,
+    galleryImages: Array.isArray(parsed.galleryImages) ? parsed.galleryImages : defaultGalleryImages,
+    virtualEventsItems: Array.isArray(parsed.virtualEventsItems) ? parsed.virtualEventsItems : defaultVirtualEventsItems,
+    resources: hasNewCategories && parsedResources.length > 0 ? parsedResources : defaultResources,
+    resourceBookings: Array.isArray(parsed.resourceBookings) ? parsed.resourceBookings : defaultResourceBookings,
+    resourceRequests: Array.isArray(parsed.resourceRequests) ? parsed.resourceRequests : defaultResourceRequests,
+    departments: Array.isArray(parsed.departments) ? parsed.departments : defaultDepartments,
+    users: Array.isArray(parsed.users) ? parsed.users : defaultUsers,
+    tasks: Array.isArray(parsed.tasks) ? parsed.tasks : defaultTasks,
+    productSelections: Array.isArray(parsed.productSelections) ? parsed.productSelections : defaultProductSelections,
+    taskComments: Array.isArray(parsed.taskComments) ? parsed.taskComments : defaultTaskComments,
+    employeeRequests: Array.isArray(parsed.employeeRequests) ? parsed.employeeRequests : defaultEmployeeRequests,
+  };
 }
 
 function sanitizeForStorage(arr, imageKey = 'image') {
@@ -194,40 +163,59 @@ function sanitizeForStorage(arr, imageKey = 'image') {
   });
 }
 
-function saveData(data) {
-  try {
-    const toSave = {
-      services: sanitizeForStorage(data.services, 'customImage'),
-      articles: sanitizeForStorage(data.articles),
-      bookings: data.bookings,
-      galleryImages: sanitizeForStorage(data.galleryImages || [], 'url'),
-      virtualEventsItems: sanitizeForStorage(data.virtualEventsItems || [], 'image'),
-      resources: data.resources || defaultResources,
-      resourceBookings: data.resourceBookings || defaultResourceBookings,
-      resourceRequests: data.resourceRequests || defaultResourceRequests,
-      departments: data.departments || defaultDepartments,
-      users: data.users || defaultUsers,
-      tasks: data.tasks || defaultTasks,
-      productSelections: data.productSelections || defaultProductSelections,
-      taskComments: data.taskComments || defaultTaskComments,
-      employeeRequests: data.employeeRequests || defaultEmployeeRequests,
-    };
-    const str = JSON.stringify(toSave);
-    localStorage.setItem(STORAGE_KEY, str);
-  } catch (err) {
-    if (err?.name === 'QuotaExceededError' || err?.code === 22) {
-      console.warn('التخزين المحلي ممتلئ. قلّل عدد أو حجم الصور ثم جرّب مرة أخرى.');
-    }
-  }
+function buildToSave(data) {
+  return {
+    services: sanitizeForStorage(data.services, 'customImage'),
+    articles: sanitizeForStorage(data.articles),
+    bookings: data.bookings,
+    galleryImages: sanitizeForStorage(data.galleryImages || [], 'url'),
+    virtualEventsItems: sanitizeForStorage(data.virtualEventsItems || [], 'image'),
+    resources: data.resources || defaultResources,
+    resourceBookings: data.resourceBookings || defaultResourceBookings,
+    resourceRequests: data.resourceRequests || defaultResourceRequests,
+    departments: data.departments || defaultDepartments,
+    users: data.users || defaultUsers,
+    tasks: data.tasks || defaultTasks,
+    productSelections: data.productSelections || defaultProductSelections,
+    taskComments: data.taskComments || defaultTaskComments,
+    employeeRequests: data.employeeRequests || defaultEmployeeRequests,
+  };
 }
 
 const AppDataContext = createContext(null);
 
 export function AppDataProvider({ children }) {
-  const [data, setData] = useState(loadData);
+  const [data, setData] = useState(getDefaultData);
+  const initialLoadDone = useRef(false);
 
+  // تحميل البيانات المحفوظة من IndexedDB (أو ترحيل من localStorage مرة واحدة)
   useEffect(() => {
-    saveData(data);
+    loadDataFromStorage().then((parsed) => {
+      if (parsed) {
+        setData(mergeLoadedData(parsed));
+      } else {
+        const fromLs = loadDataFromLocalStorage();
+        if (fromLs) {
+          const merged = mergeLoadedData(fromLs);
+          setData(merged);
+          saveDataToStorage(buildToSave(merged)).catch(() => {});
+        }
+      }
+      initialLoadDone.current = true;
+    }).catch(() => {
+      initialLoadDone.current = true;
+    });
+  }, []);
+
+  // حفظ البيانات في IndexedDB عند أي تغيير (بعد انتهاء التحميل الأول)
+  useEffect(() => {
+    if (!initialLoadDone.current) return;
+    const toSave = buildToSave(data);
+    saveDataToStorage(toSave).catch((err) => {
+      if (err?.name === 'QuotaExceededError') {
+        console.warn('التخزين ممتلئ. قلّل عدد أو حجم الصور ثم جرّب مرة أخرى.');
+      }
+    });
   }, [data]);
 
   const setServices = (fn) => setData((d) => ({ ...d, services: fn(d.services) }));

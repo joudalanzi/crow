@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { loadDataFromStorage } from '../utils/appStorage';
 
 const STORAGE_KEY = 'ghuraab_admin';
-const APP_DATA_KEY = 'ghuraab_app_data';
 
 const AuthContext = createContext(null);
 
@@ -31,12 +31,11 @@ const DEFAULT_USERS = [
   { id: '4', username: 'employee', password: 'employee', role: 'employee', name: 'موظف', departmentId: 'dept1' },
 ];
 
-function getUsersFromStorage() {
+// جلب قائمة المستخدمين من نفس مصدر التخزين (IndexedDB) ليتطابق تسجيل الدخول مع بيانات التطبيق
+async function getUsersFromStorage() {
   try {
-    const raw = localStorage.getItem(APP_DATA_KEY);
-    const data = raw ? JSON.parse(raw) : {};
-    const users = Array.isArray(data.users) && data.users.length > 0 ? data.users : DEFAULT_USERS;
-    return users;
+    const data = await loadDataFromStorage();
+    return Array.isArray(data?.users) ? data.users : DEFAULT_USERS;
   } catch (_) {
     return DEFAULT_USERS;
   }
@@ -51,8 +50,8 @@ export function AuthProvider({ children }) {
     setReady(true);
   }, []);
 
-  const login = (username, password) => {
-    const users = getUsersFromStorage();
+  const login = async (username, password) => {
+    const users = await getUsersFromStorage();
     let u = users.find(
       (x) => String(x.username).toLowerCase() === String(username).toLowerCase() && x.password === password
     );

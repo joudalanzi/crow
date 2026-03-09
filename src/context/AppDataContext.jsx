@@ -111,7 +111,8 @@ const defaultTasks = [
 ];
 const defaultProductSelections = []; // { id, taskId, productId, startDate, endDate }
 const defaultTaskComments = []; // { id, taskId, userId, comment, isPrivate, createdAt }
-const defaultEmployeeRequests = []; // { id, taskId, type: 'missing_product'|'product_booked', productId?, message, status, createdAt }
+const defaultEmployeeRequests = []; // { id, taskId, type: 'missing_product'|'product_booked', productId?, message, status: 'pending'|'escalated'|'resolved', createdAt }
+const defaultSupervisorRequests = []; // { id, employeeRequestId, taskId, type, message, status: 'pending'|'resolved', supervisorId, createdAt, resolvedAt }
 
 function getDefaultData() {
   return {
@@ -129,6 +130,7 @@ function getDefaultData() {
     productSelections: defaultProductSelections,
     taskComments: defaultTaskComments,
     employeeRequests: defaultEmployeeRequests,
+    supervisorRequests: defaultSupervisorRequests,
   };
 }
 
@@ -152,6 +154,7 @@ function mergeLoadedData(parsed) {
     productSelections: Array.isArray(parsed.productSelections) ? parsed.productSelections : defaultProductSelections,
     taskComments: Array.isArray(parsed.taskComments) ? parsed.taskComments : defaultTaskComments,
     employeeRequests: Array.isArray(parsed.employeeRequests) ? parsed.employeeRequests : defaultEmployeeRequests,
+    supervisorRequests: Array.isArray(parsed.supervisorRequests) ? parsed.supervisorRequests : defaultSupervisorRequests,
   };
 }
 
@@ -179,6 +182,7 @@ function buildToSave(data) {
     productSelections: data.productSelections || defaultProductSelections,
     taskComments: data.taskComments || defaultTaskComments,
     employeeRequests: data.employeeRequests || defaultEmployeeRequests,
+    supervisorRequests: data.supervisorRequests || defaultSupervisorRequests,
   };
 }
 
@@ -232,9 +236,10 @@ export function AppDataProvider({ children }) {
   const setProductSelections = (fn) => setData((d) => ({ ...d, productSelections: fn(d.productSelections || defaultProductSelections) }));
   const setTaskComments = (fn) => setData((d) => ({ ...d, taskComments: fn(d.taskComments || defaultTaskComments) }));
   const setEmployeeRequests = (fn) => setData((d) => ({ ...d, employeeRequests: fn(d.employeeRequests || defaultEmployeeRequests) }));
+  const setSupervisorRequests = (fn) => setData((d) => ({ ...d, supervisorRequests: fn(d.supervisorRequests || defaultSupervisorRequests) }));
 
   return (
-    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setTasks, setProductSelections, setTaskComments, setEmployeeRequests }}>
+    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setTasks, setProductSelections, setTaskComments, setEmployeeRequests, setSupervisorRequests }}>
       {children}
     </AppDataContext.Provider>
   );

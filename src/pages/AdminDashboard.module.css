@@ -768,6 +768,154 @@
 }
 .requestList div { margin: 0.35rem 0; }
 
+.requestRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border-light);
+}
+.requestRow:last-child { border-bottom: none; }
+
+.statusPending {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: #fef9c3;
+  color: #854d0e;
+  white-space: nowrap;
+}
+
+.statusEscalated {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: #dbeafe;
+  color: #1e40af;
+  white-space: nowrap;
+}
+
+.statusResolved {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: #dcfce7;
+  color: #166534;
+  white-space: nowrap;
+}
+
+.statusCancelled {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: #fee2e2;
+  color: #991b1b;
+  white-space: nowrap;
+}
+
+.requestProductName {
+  font-weight: 700;
+  color: var(--text-primary);
+  font-size: 0.9rem;
+}
+
+.requestTypeTag {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius);
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--bg-main);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-light);
+  white-space: nowrap;
+}
+
+.requestFormInline {
+  background: var(--bg-white);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+  padding: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.requestFormLabel {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 0.5rem 0;
+}
+
+.escalateBtn {
+  padding: 0.3rem 0.75rem;
+  font-family: var(--font);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #1e40af;
+  background: #dbeafe;
+  border: 1px solid #93c5fd;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background 0.2s ease;
+  white-space: nowrap;
+}
+.escalateBtn:hover { background: #bfdbfe; }
+
+.notifyBtn {
+  padding: 0.3rem 0.75rem;
+  font-family: var(--font);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #166534;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background 0.2s ease;
+  white-space: nowrap;
+}
+.notifyBtn:hover { background: #bbf7d0; }
+
+.resolveBtn {
+  padding: 0.3rem 0.75rem;
+  font-family: var(--font);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #fff;
+  background: #16a34a;
+  border: none;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background 0.2s ease;
+  white-space: nowrap;
+}
+.resolveBtn:hover { background: #15803d; }
+.resolveBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.cancelBookingBtn {
+  padding: 0.3rem 0.75rem;
+  font-family: var(--font);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #fff;
+  background: #dc2626;
+  border: none;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background 0.2s ease;
+  white-space: nowrap;
+}
+.cancelBookingBtn:hover { background: #b91c1c; }
+
 @media (max-width: 900px) {
   .bookingLayout {
     grid-template-columns: 1fr;

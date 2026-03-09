@@ -66,6 +66,8 @@ export default function AdminDashboard() {
     setTaskComments,
     employeeRequests = [],
     setEmployeeRequests,
+    supervisorRequests = [],
+    setSupervisorRequests,
   } = useAppData();
   const navigate = useNavigate();
   const tabs = getTabs(role);
@@ -80,6 +82,7 @@ export default function AdminDashboard() {
   const [userForm, setUserForm] = useState(null);
   const [privateComment, setPrivateComment] = useState('');
   const [taskDetailAcknowledged, setTaskDetailAcknowledged] = useState(false);
+  const [requestForm, setRequestForm] = useState(null); // { type: 'missing_product'|'product_booked', productId: '' }
   const serviceFileRef = useRef(null);
   const articleFileRef = useRef(null);
   const galleryFileRef = useRef(null);
@@ -89,6 +92,7 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     setTaskDetailAcknowledged(false);
+    setRequestForm(null);
   }, [selectedBookingId]);
 
   const bookingMap = (bookings || []).reduce((acc, b) => {
@@ -126,6 +130,7 @@ export default function AdminDashboard() {
   const linkedTask = selectedBookingId ? (tasks || []).find((t) => t.bookingId == selectedBookingId) : null;
   const taskDetailComments = linkedTask ? (taskComments || []).filter((c) => c.taskId === linkedTask.id && c.isPrivate) : [];
   const taskDetailRequests = linkedTask ? (employeeRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
+  const taskSupervisorRequests = linkedTask ? (supervisorRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
 
   const handleLogout = () => {
     logout();
@@ -261,8 +266,10 @@ export default function AdminDashboard() {
     setPrivateComment('');
   };
 
-  const createRequestForSupervisor = (type, productId = null, message = '') => {
-    if (!currentTaskIdForComment) return;
+  const createRequestForSupervisor = (type, productId) => {
+    if (!currentTaskIdForComment || !productId) return;
+    const product = (resources || []).find((p) => p.id === productId);
+    const productName = product?.name || productId;
     setEmployeeRequests((prev) => [
       ...prev,
       {
@@ -270,11 +277,57 @@ export default function AdminDashboard() {
         taskId: currentTaskIdForComment,
         type,
         productId,
-        message: message || (type === 'missing_product' ? 'المنتج غير موجود في القائمة' : 'المنتج محجوز في التاريخ المطلوب'),
+        productName,
+        message: type === 'missing_product'
+          ? `المنتج غير موجود في القائمة: ${productName}`
+          : `المنتج محجوز في التاريخ المطلوب: ${productName}`,
         status: 'pending',
         createdAt: new Date().toISOString(),
       },
     ]);
+    setRequestForm(null);
+  };
+
+  // المشرف يصعّد طلب الموظف إلى المدير
+  const supervisorEscalateToAdmin = (empRequest) => {
+    if (!linkedTask) return;
+    const product = (resources || []).find((p) => p.id === empRequest.productId);
+    const productName = product?.name || empRequest.productName || empRequest.message;
+    setEmployeeRequests((prev) =>
+      prev.map((r) => (r.id === empRequest.id ? { ...r, status: 'escalated' } : r))
+    );
+    setSupervisorRequests((prev) => [
+      ...prev,
+      {
+        id: String(Date.now()),
+        employeeRequestId: empRequest.id,
+        taskId: linkedTask.id,
+        type: empRequest.type,
+        productId: empRequest.productId || null,
+        productName,
+        message: empRequest.message,
+        status: 'pending',
+        supervisorId: user?.id,
+        createdAt: new Date().toISOString(),
+        resolvedAt: null,
+      },
+    ]);
+  };
+
+  // المدير: تم التوفير أو إلغاء الحجز
+  const adminResolveSupRequest = (supReqId, resolution = 'resolved') => {
+    setSupervisorRequests((prev) =>
+      prev.map((r) =>
+        r.id === supReqId ? { ...r, status: resolution, resolvedAt: new Date().toISOString() } : r
+      )
+    );
+  };
+
+  // المشرف يُشعر الموظف: تم التوفير أو إلغاء الحجز
+  const supervisorNotifyEmployee = (empRequestId, newStatus = 'resolved') => {
+    setEmployeeRequests((prev) =>
+      prev.map((r) => (r.id === empRequestId ? { ...r, status: newStatus } : r))
+    );
   };
 
   // Bookings (no resource management panel)
@@ -840,53 +893,176 @@ export default function AdminDashboard() {
                           </>
                         )}
 
-                        <h6 className={styles.subSectionTitle}>نظام طلبات الدعم — إنشاء مهمة/بلاغ للمشرف</h6>
+                        <h6 className={styles.subSectionTitle}>نظام طلبات الدعم</h6>
+
+                        {/* الموظف: إنشاء طلب مع اختيار المنتج */}
                         {canEditProductSelection && (
-                          <>
-                            <button type="button" className={styles.secondaryBtn} onClick={() => createRequestForSupervisor('missing_product')}>المنتج غير موجود</button>
-                            <button type="button" className={styles.secondaryBtn} onClick={() => createRequestForSupervisor('product_booked')}>المنتج محجوز في هذا التاريخ</button>
-                          </>
+                          !requestForm ? (
+                            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+                              <button type="button" className={styles.secondaryBtn} onClick={() => setRequestForm({ type: 'missing_product', productId: '' })}>
+                                المنتج غير موجود
+                              </button>
+                              <button type="button" className={styles.secondaryBtn} onClick={() => setRequestForm({ type: 'product_booked', productId: '' })}>
+                                المنتج محجوز في هذا التاريخ
+                              </button>
+                            </div>
+                          ) : (
+                            <div className={styles.requestFormInline}>
+                              <p className={styles.requestFormLabel}>
+                                {requestForm.type === 'missing_product' ? 'حدد المنتج غير الموجود:' : 'حدد المنتج المحجوز في هذا التاريخ:'}
+                              </p>
+                              <select
+                                className={styles.select}
+                                value={requestForm.productId}
+                                onChange={(e) => setRequestForm((f) => ({ ...f, productId: e.target.value }))}
+                              >
+                                <option value="">اختر المنتج</option>
+                                {(resources || []).map((p) => (
+                                  <option key={p.id} value={p.id}>{p.name}</option>
+                                ))}
+                              </select>
+                              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+                                <button
+                                  type="button"
+                                  className={styles.resolveBtn}
+                                  disabled={!requestForm.productId}
+                                  onClick={() => createRequestForSupervisor(requestForm.type, requestForm.productId)}
+                                >
+                                  إرسال للمشرف
+                                </button>
+                                <button type="button" className={styles.secondaryBtn} onClick={() => setRequestForm(null)}>
+                                  إلغاء
+                                </button>
+                              </div>
+                            </div>
+                          )
                         )}
+
+                        {/* طلبات الموظف للمشرف — يراها الموظف والمشرف والمدير */}
                         {taskDetailRequests.length > 0 && (
                           <div className={styles.requestList}>
-                            <strong>طلبات سابقة:</strong>
-                            {taskDetailRequests.map((r) => (
-                              <div key={r.id}>{r.type === 'missing_product' ? 'منتج غير موجود' : 'منتج محجوز'} — {r.message} <span className={styles.meta}>{new Date(r.createdAt).toLocaleString('ar-SA')}</span></div>
+                            <strong>{canEditProductSelection ? 'طلباتك للمشرف:' : 'طلبات الموظفين:'}</strong>
+                            {taskDetailRequests.map((r) => {
+                              const linkedSupReq = taskSupervisorRequests.find((sr) => sr.employeeRequestId === r.id);
+                              const statusClass =
+                                r.status === 'resolved' ? styles.statusResolved
+                                : r.status === 'cancelled' ? styles.statusCancelled
+                                : r.status === 'escalated' ? styles.statusEscalated
+                                : styles.statusPending;
+                              const statusLabel =
+                                r.status === 'resolved' ? '✓ تم التوفير'
+                                : r.status === 'cancelled' ? '✗ تم إلغاء الحجز'
+                                : r.status === 'escalated' ? 'قيد المعالجة'
+                                : 'بانتظار المشرف';
+                              return (
+                                <div key={r.id} className={styles.requestRow}>
+                                  <span className={styles.requestProductName}>
+                                    {r.productName || (r.type === 'missing_product' ? 'منتج غير موجود' : 'منتج محجوز')}
+                                  </span>
+                                  <span className={styles.requestTypeTag}>
+                                    {r.type === 'missing_product' ? 'غير موجود' : 'محجوز'}
+                                  </span>
+                                  <span className={statusClass}>{statusLabel}</span>
+                                  <span className={styles.meta}>{new Date(r.createdAt).toLocaleString('ar-SA')}</span>
+                                  {/* المشرف: إرسال للمدير */}
+                                  {role === 'supervisor' && r.status === 'pending' && (
+                                    <button type="button" className={styles.escalateBtn} onClick={() => supervisorEscalateToAdmin(r)}>
+                                      إرسال للمدير ↑
+                                    </button>
+                                  )}
+                                  {/* المشرف: إشعار الموظف بعد رد المدير */}
+                                  {role === 'supervisor' && r.status === 'escalated' && linkedSupReq?.status === 'resolved' && (
+                                    <button type="button" className={styles.notifyBtn} onClick={() => supervisorNotifyEmployee(r.id, 'resolved')}>
+                                      إشعار الموظف: تم التوفير ✓
+                                    </button>
+                                  )}
+                                  {role === 'supervisor' && r.status === 'escalated' && linkedSupReq?.status === 'cancelled' && (
+                                    <button type="button" className={styles.cancelBookingBtn} onClick={() => supervisorNotifyEmployee(r.id, 'cancelled')}>
+                                      إشعار الموظف: إلغاء الحجز ✗
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* طلبات المشرف للمدير — يراها المشرف والمدير */}
+                        {(role === 'supervisor' || canManageUsers) && taskSupervisorRequests.length > 0 && (
+                          <div className={styles.requestList} style={{ marginTop: '0.75rem' }}>
+                            <strong>{canManageUsers ? 'طلبات المشرفين:' : 'طلباتك للمدير:'}</strong>
+                            {taskSupervisorRequests.map((sr) => (
+                              <div key={sr.id} className={styles.requestRow}>
+                                <span className={styles.requestProductName}>{sr.productName || sr.message}</span>
+                                <span className={styles.requestTypeTag}>
+                                  {sr.type === 'missing_product' ? 'غير موجود' : 'محجوز'}
+                                </span>
+                                <span className={
+                                  sr.status === 'resolved' ? styles.statusResolved
+                                  : sr.status === 'cancelled' ? styles.statusCancelled
+                                  : styles.statusPending
+                                }>
+                                  {sr.status === 'resolved' ? '✓ تم التوفير' : sr.status === 'cancelled' ? '✗ تم إلغاء الحجز' : 'بانتظار المدير'}
+                                </span>
+                                <span className={styles.meta}>{new Date(sr.createdAt).toLocaleString('ar-SA')}</span>
+                                {/* المدير: خيارين — توفير أو إلغاء */}
+                                {canManageUsers && sr.status === 'pending' && (
+                                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                    <button type="button" className={styles.resolveBtn} onClick={() => adminResolveSupRequest(sr.id, 'resolved')}>
+                                      تم التوفير ✓
+                                    </button>
+                                    <button type="button" className={styles.cancelBookingBtn} onClick={() => adminResolveSupRequest(sr.id, 'cancelled')}>
+                                      إلغاء الحجز ✗
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             ))}
                           </div>
                         )}
 
+                        {/* الإقرار: للموظف فقط */}
+                        {canEditProductSelection && (
+                          <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
+                            <p className={styles.acknowledgeText}>
+                              أقر بأنني سأحافظ على المعدات والمنتجات المستلمة أو التي سوف أستلمها قريباً، وأستخدمها بالشكل الصحيح، وأستعيدها في التاريخ والوقت المحددين دون تأخير. وأتحمل مسؤولية أي تلف أو فقدان يلحق بها بسبب إهمالي أو سوء الاستخدام.
+                            </p>
+                            <label className={styles.acknowledgeCheck}>
+                              <input
+                                type="checkbox"
+                                checked={taskDetailAcknowledged}
+                                onChange={(e) => setTaskDetailAcknowledged(e.target.checked)}
+                              />
+                              <span>أقر بما أعلاه</span>
+                            </label>
+                            <button
+                              type="button"
+                              className={styles.submitBtn}
+                              disabled={!taskDetailAcknowledged}
+                              onClick={() => setSelectedBookingId(null)}
+                            >
+                              تم
+                            </button>
+                          </div>
+                        )}
+                        {/* غير الموظف: زر إغلاق بسيط */}
+                        {!canEditProductSelection && (
+                          <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
+                            <button type="button" className={styles.submitBtn} onClick={() => setSelectedBookingId(null)}>
+                              إغلاق
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <p className={styles.empty}>أضف مهمة مرتبطة بالحجز أولاً لتفعيل جدول المنتجات وحجز الموارد.</p>
                         <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
-                          <p className={styles.acknowledgeText}>
-                            أقر بأنني سأحافظ على المعدات والمنتجات المستلمة أو التي سوف أستلمها قريباً، وأستخدمها بالشكل الصحيح، وأستعيدها في التاريخ والوقت المحددين دون تأخير. وأتحمل مسؤولية أي تلف أو فقدان يلحق بها بسبب إهمالي أو سوء الاستخدام.
-                          </p>
-                          <label className={styles.acknowledgeCheck}>
-                            <input
-                              type="checkbox"
-                              checked={taskDetailAcknowledged}
-                              onChange={(e) => setTaskDetailAcknowledged(e.target.checked)}
-                            />
-                            <span>أقر بما أعلاه</span>
-                          </label>
-                          <button
-                            type="button"
-                            className={styles.submitBtn}
-                            disabled={!taskDetailAcknowledged}
-                            onClick={() => setSelectedBookingId(null)}
-                          >
-                            تم
+                          <button type="button" className={styles.submitBtn} onClick={() => setSelectedBookingId(null)}>
+                            إغلاق
                           </button>
                         </div>
                       </>
-                    ) : (
-                      <p className={styles.empty}>أضف مهمة مرتبطة بالحجز أولاً لتفعيل جدول المنتجات وحجز الموارد.</p>
-                    )}
-                    {!linkedTask && (
-                      <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
-                        <button type="button" className={styles.submitBtn} onClick={() => setSelectedBookingId(null)}>
-                          تم
-                        </button>
-                      </div>
                     )}
                     </div>
                   </div>

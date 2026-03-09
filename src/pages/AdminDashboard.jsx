@@ -266,17 +266,27 @@ export default function AdminDashboard() {
     setPrivateComment('');
   };
 
-  const createRequestForSupervisor = (type, productId) => {
-    if (!currentTaskIdForComment || !productId) return;
-    const product = (resources || []).find((p) => p.id === productId);
-    const productName = product?.name || productId;
+  const createRequestForSupervisor = (type, productId, productText) => {
+    if (!currentTaskIdForComment) return;
+    let productName;
+    let resolvedProductId;
+    if (type === 'missing_product') {
+      if (!productText || !productText.trim()) return;
+      productName = productText.trim();
+      resolvedProductId = '';
+    } else {
+      if (!productId) return;
+      const product = (resources || []).find((p) => p.id === productId);
+      productName = product?.name || productId;
+      resolvedProductId = productId;
+    }
     setEmployeeRequests((prev) => [
       ...prev,
       {
         id: String(Date.now()),
         taskId: currentTaskIdForComment,
         type,
-        productId,
+        productId: resolvedProductId,
         productName,
         message: type === 'missing_product'
           ? `المنتج غير موجود في القائمة: ${productName}`
@@ -917,24 +927,34 @@ export default function AdminDashboard() {
                           ) : (
                             <div className={styles.requestFormInline}>
                               <p className={styles.requestFormLabel}>
-                                {requestForm.type === 'missing_product' ? 'حدد المنتج غير الموجود:' : 'حدد المنتج المحجوز في هذا التاريخ:'}
+                                {requestForm.type === 'missing_product' ? 'اكتب اسم المنتج غير الموجود:' : 'حدد المنتج المحجوز في هذا التاريخ:'}
                               </p>
-                              <select
-                                className={styles.select}
-                                value={requestForm.productId}
-                                onChange={(e) => setRequestForm((f) => ({ ...f, productId: e.target.value }))}
-                              >
-                                <option value="">اختر المنتج</option>
-                                {(resources || []).map((p) => (
-                                  <option key={p.id} value={p.id}>{p.name}</option>
-                                ))}
-                              </select>
+                              {requestForm.type === 'missing_product' ? (
+                                <input
+                                  type="text"
+                                  className={styles.input}
+                                  placeholder="اكتب اسم المنتج..."
+                                  value={requestForm.productText || ''}
+                                  onChange={(e) => setRequestForm((f) => ({ ...f, productText: e.target.value }))}
+                                />
+                              ) : (
+                                <select
+                                  className={styles.select}
+                                  value={requestForm.productId}
+                                  onChange={(e) => setRequestForm((f) => ({ ...f, productId: e.target.value }))}
+                                >
+                                  <option value="">اختر المنتج</option>
+                                  {(resources || []).map((p) => (
+                                    <option key={p.id} value={p.id}>{p.name}</option>
+                                  ))}
+                                </select>
+                              )}
                               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
                                 <button
                                   type="button"
                                   className={styles.resolveBtn}
-                                  disabled={!requestForm.productId}
-                                  onClick={() => createRequestForSupervisor(requestForm.type, requestForm.productId)}
+                                  disabled={requestForm.type === 'missing_product' ? !requestForm.productText?.trim() : !requestForm.productId}
+                                  onClick={() => createRequestForSupervisor(requestForm.type, requestForm.productId, requestForm.productText)}
                                 >
                                   إرسال للمشرف
                                 </button>

@@ -10,14 +10,13 @@ function Contact() {
   const [errors, setErrors] = useState({});
   const [success, setSuccess] = useState(false);
 
+  const isReady = form.name.trim() && form.mobile.trim();
+
   const validate = () => {
     const e = {};
     if (!form.name.trim()) e.name = 'الاسم مطلوب';
     if (!form.mobile.trim()) e.mobile = 'رقم الجوال مطلوب';
     else if (!/^[\d\s+\-()]{8,}$/.test(form.mobile.replace(/\s/g, ''))) e.mobile = 'رقم جوال غير صالح';
-    if (!form.service.trim()) e.service = 'الخدمة مطلوبة';
-    if (!form.dateFrom.trim()) e.dateFrom = 'تاريخ البداية مطلوب';
-    if (!form.dateTo.trim()) e.dateTo = 'تاريخ النهاية مطلوب';
     if (form.dateFrom && form.dateTo && form.dateFrom > form.dateTo) e.dateTo = 'تاريخ النهاية يجب أن يكون بعد البداية';
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -34,7 +33,7 @@ function Contact() {
         email: '',
         mobile: form.mobile.trim(),
         subject: form.service,
-        date: `${form.dateFrom} إلى ${form.dateTo}`,
+        date: form.dateFrom ? `${form.dateFrom} إلى ${form.dateTo || form.dateFrom}` : '',
         dateFrom: form.dateFrom,
         dateTo: form.dateTo,
         time: form.time.trim() || '',
@@ -101,7 +100,6 @@ function Contact() {
                 <option value="فعالية">فعالية</option>
                 <option value="استفسار عام">استفسار عام</option>
               </select>
-              {errors.service && <span className={styles.error}>{errors.service}</span>}
             </label>
             <label className={styles.label}>
               <span className={styles.labelText}>التاريخ (من — إلى)</span>
@@ -109,7 +107,6 @@ function Contact() {
                 <input
                   type="date"
                   className={`${styles.input} ${errors.dateFrom ? styles.inputError : ''}`}
-                  placeholder="من"
                   value={form.dateFrom}
                   onChange={(e) => handleChange('dateFrom', e.target.value)}
                   min={new Date().toISOString().slice(0, 10)}
@@ -118,18 +115,17 @@ function Contact() {
                 <input
                   type="date"
                   className={`${styles.input} ${errors.dateTo ? styles.inputError : ''}`}
-                  placeholder="إلى"
                   value={form.dateTo}
                   onChange={(e) => handleChange('dateTo', e.target.value)}
                   min={form.dateFrom || new Date().toISOString().slice(0, 10)}
                 />
               </div>
-              {(errors.dateFrom || errors.dateTo) && <span className={styles.error}>{errors.dateFrom || errors.dateTo}</span>}
+              {errors.dateTo && <span className={styles.error}>{errors.dateTo}</span>}
             </label>
             <label className={styles.label}>
               <span className={styles.labelText}>الوقت</span>
               <select
-                className={`${styles.select} ${errors.time ? styles.inputError : ''}`}
+                className={styles.select}
                 value={form.time}
                 onChange={(e) => handleChange('time', e.target.value)}
               >
@@ -159,13 +155,12 @@ function Contact() {
             <label className={styles.label}>
               <span className={styles.labelText}>احتياجاتك</span>
               <textarea
-                className={`${styles.textarea} ${errors.message ? styles.inputError : ''}`}
+                className={styles.textarea}
                 placeholder="احتياجاتك (اختياري)..."
                 value={form.message}
                 onChange={(e) => handleChange('message', e.target.value)}
                 rows={4}
               />
-              {errors.message && <span className={styles.error}>{errors.message}</span>}
             </label>
             {success ? (
               <div className={styles.successBlock}>
@@ -178,7 +173,12 @@ function Contact() {
               </div>
             ) : (
               <div className={styles.submitRow}>
-                <button type="submit" className={styles.submit}>إرسال</button>
+                <button
+                  type="submit"
+                  className={`${styles.submit} ${isReady ? styles.submitReady : ''}`}
+                >
+                  إرسال
+                </button>
               </div>
             )}
           </form>

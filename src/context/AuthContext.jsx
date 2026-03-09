@@ -103,7 +103,12 @@ export function AuthProvider({ children }) {
     setStoredUser(updated);
   };
 
-  const hasPermission = (key) => Boolean(user?.permissions?.[key]);
+  const hasPermission = (key) => {
+    if (!user) return false;
+    // إذا الجلسة المخزّنة قديمة وما فيها permissions، نستخدم الافتراضي للدور
+    if (!user.permissions) return Boolean(DEFAULT_ROLE_PERMISSIONS[user.role]?.[key]);
+    return Boolean(user.permissions[key]);
+  };
 
   // Derived booleans للتوافق مع الكود الحالي — تعتمد الآن على hasPermission
   const isAdmin       = hasPermission('bookings.edit') && hasPermission('users.view');

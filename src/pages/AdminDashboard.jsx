@@ -7,20 +7,17 @@ import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS, ALL_PER
 import styles from './AdminDashboard.module.css';
 
 // --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
-function getTabs(role) {
+function getTabs(role, permissions = {}) {
+  const has = (key) => Boolean(permissions[key]);
   const tabs = [{ id: 'projects', label: 'المشاريع' }];
   if (role !== 'employee') {
     tabs.push({ id: 'services', label: 'إدارة الفعاليات والخدمات' });
     tabs.push({ id: 'blog', label: 'إدارة المدونة' });
   }
-  if (role === 'super_admin' || role === 'admin') {
-    tabs.push({ id: 'departments', label: 'الأقسام' });
-    tabs.push({ id: 'products', label: 'المنتجات' });
-  }
-  if (role === 'super_admin') {
-    tabs.push({ id: 'employees', label: 'الموظفين' });
-    tabs.push({ id: 'roles', label: 'الأدوار' });
-  }
+  if (has('departments.view')) tabs.push({ id: 'departments', label: 'الأقسام' });
+  if (has('products.view'))    tabs.push({ id: 'products',    label: 'المنتجات' });
+  if (has('users.view'))       tabs.push({ id: 'employees',   label: 'الموظفين' });
+  if (has('permissions.edit')) tabs.push({ id: 'roles',       label: 'الأدوار' });
   return tabs;
 }
 
@@ -71,7 +68,7 @@ export default function AdminDashboard() {
     setRoles,
   } = useAppData();
   const navigate = useNavigate();
-  const tabs = getTabs(role);
+  const tabs = getTabs(role, user?.permissions || {});
   const [activeTab, setActiveTab] = useState('projects');
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [taskForm, setTaskForm] = useState(null);
@@ -131,7 +128,17 @@ export default function AdminDashboard() {
         )
       : (bookings || []);
   const selectedBooking = selectedBookingId ? (bookings || []).find((b) => b.id == selectedBookingId) : null;
-  const linkedTask = selectedBookingId ? (tasks || []).find((t) => t.bookingId == selectedBookingId) : null;
+  // الموظف: يشوف مهمته هو فقط — مو أي مهمة للحجز
+  const linkedTask = selectedBookingId
+    ? role === 'employee'
+      ? (tasks || []).find(
+          (t) =>
+            t.bookingId == selectedBookingId &&
+            (String(t.assignedEmployeeId || '') === String(currentEmployeeId || '') ||
+              String(t.assignedEmployeeId || '') === String(user?.id || ''))
+        )
+      : (tasks || []).find((t) => t.bookingId == selectedBookingId)
+    : null;
   const taskDetailComments = linkedTask ? (taskComments || []).filter((c) => c.taskId === linkedTask.id && c.isPrivate) : [];
   const taskDetailRequests = linkedTask ? (employeeRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
   const taskSupervisorRequests = linkedTask ? (supervisorRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
@@ -551,16 +558,27 @@ export default function AdminDashboard() {
   const deleteUser = (id) => setUsers((prev) => prev.filter((u) => u.id !== id));
 
   // الأدوار: إدارة الأدوار وصلاحياتها (المدير العام فقط)
-  const addRole = () => setRoleForm({ id: null, name: '' });
-  const editRoleName = (r) => setRoleForm({ id: r.id, name: r.name });
+  // roleForm = { id, name, permissions, description } — يعرض الصلاحيات مباشرة عند الإضافة
+  const addRole = () => setRoleForm({ id: null, name: '', description: '', permissions: {} });
+  const editRoleName = (r) => setRoleForm({ id: r.id, name: r.name, description: r.description || '', permissions: { ...r.permissions } });
   const cancelRoleForm = () => setRoleForm(null);
+  const toggleRoleFormPermission = (key) => {
+    setRoleForm((f) => ({ ...f, permissions: { ...f.permissions, [key]: !f.permissions[key] } }));
+  };
+  const setAllRoleFormGroupPermissions = (keys, value) => {
+    setRoleForm((f) => {
+      const updated = { ...f.permissions };
+      keys.forEach((k) => { updated[k] = value; });
+      return { ...f, permissions: updated };
+    });
+  };
   const saveRole = () => {
     if (!roleForm?.name?.trim()) return;
     if (roleForm.id) {
-      setRoles((prev) => prev.map((r) => (r.id === roleForm.id ? { ...r, name: roleForm.name } : r)));
+      setRoles((prev) => prev.map((r) => (r.id === roleForm.id ? { ...r, name: roleForm.name, description: roleForm.description || '', permissions: roleForm.permissions } : r)));
     } else {
       const newId = 'role-' + Date.now();
-      setRoles((prev) => [...prev, { id: newId, name: roleForm.name, permissions: {} }]);
+      setRoles((prev) => [...prev, { id: newId, name: roleForm.name, description: roleForm.description || '', permissions: roleForm.permissions || {} }]);
     }
     setRoleForm(null);
   };
@@ -948,19 +966,42 @@ export default function AdminDashboard() {
                         )}
 
                         <h6 className={styles.subSectionTitle}>صندوق ملاحظات خاص</h6>
-                        {taskDetailComments.length > 0 && (
-                          <ul className={styles.commentList}>
-                            {taskDetailComments.map((c) => (
-                              <li key={c.id}>{userName(c.userId)}: {c.comment} <span className={styles.meta}>{new Date(c.createdAt).toLocaleString('ar-SA')}</span></li>
-                            ))}
-                          </ul>
-                        )}
-                        {canEditProductSelection && (
-                          <>
-                            <textarea className={styles.commentInput} value={privateComment} onChange={(e) => setPrivateComment(e.target.value)} placeholder="ملاحظاتك الخاصة..." rows={2} />
-                            <button type="button" className={styles.secondaryBtn} onClick={savePrivateComment}>حفظ التعليق</button>
-                          </>
-                        )}
+                        <div className={styles.commentBox}>
+                          {taskDetailComments.length > 0 ? (
+                            <div className={styles.commentFeed}>
+                              {taskDetailComments.map((c) => (
+                                <div key={c.id} className={styles.commentCard}>
+                                  <div className={styles.commentHeader}>
+                                    <span className={styles.commentAuthor}>{userName(c.userId)}</span>
+                                    <span className={styles.commentTime}>{new Date(c.createdAt).toLocaleString('ar-SA')}</span>
+                                  </div>
+                                  <p className={styles.commentText}>{c.comment}</p>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className={styles.commentEmpty}>لا توجد ملاحظات بعد.</p>
+                          )}
+                          {canEditProductSelection && (
+                            <div className={styles.commentInputWrap}>
+                              <textarea
+                                className={styles.commentInput}
+                                value={privateComment}
+                                onChange={(e) => setPrivateComment(e.target.value)}
+                                placeholder="اكتب ملاحظاتك الخاصة هنا..."
+                                rows={3}
+                              />
+                              <button
+                                type="button"
+                                className={styles.submitBtn}
+                                disabled={!privateComment.trim()}
+                                onClick={savePrivateComment}
+                              >
+                                حفظ
+                              </button>
+                            </div>
+                          )}
+                        </div>
 
                         <h6 className={styles.subSectionTitle}>نظام طلبات الدعم</h6>
 
@@ -1447,28 +1488,6 @@ export default function AdminDashboard() {
                     ))}
                   </select>
                 </label>
-                <div className={styles.field}>
-                  <span>سقف الاستخدام لكل قسم</span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.25rem' }}>
-                    {(departments || []).map((d) => (
-                      <label key={d.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem' }}>
-                        <span style={{ minWidth: 100 }}>{d.name}</span>
-                        <input
-                          type="number"
-                          min={0}
-                          style={{ width: 70 }}
-                          value={(productForm.usageCap || {})[d.id] ?? ''}
-                          placeholder="غير محدود"
-                          onChange={(e) => setProductForm((f) => ({
-                            ...f,
-                            usageCap: { ...f.usageCap, [d.id]: e.target.value === '' ? undefined : Number(e.target.value) }
-                          }))}
-                        />
-                        <span className={styles.meta}>مرة كحد أقصى</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
                 <div className={styles.formActions}>
                   <button type="button" className={styles.submitBtn} onClick={saveProduct}>حفظ</button>
                   <button type="button" className={styles.secondaryBtn} onClick={cancelProductForm}>إلغاء</button>
@@ -1478,8 +1497,8 @@ export default function AdminDashboard() {
           </section>
         )}
 
-        {/* --- Employees (super_admin only) --- */}
-        {activeTab === 'employees' && isSuperAdmin && (
+        {/* --- Employees --- */}
+        {activeTab === 'employees' && canManageUsers && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>الموظفين</h3>
             {!userForm ? (
@@ -1530,26 +1549,18 @@ export default function AdminDashboard() {
                   <span>الاسم المعروض</span>
                   <input type="text" value={userForm.name} onChange={(e) => setUserForm((f) => ({ ...f, name: e.target.value }))} placeholder="الاسم" />
                 </label>
-                {/* عند الإضافة: اختيار الدور. عند التعديل: عرض الدور الحالي فقط */}
-                {userForm.id ? (
-                  <div className={styles.field}>
-                    <span>الدور</span>
-                    <p className={styles.readonlyValue}>{roleName(userForm.role)}</p>
-                  </div>
-                ) : (
-                  <label className={styles.field}>
-                    <span>الدور</span>
-                    <select
-                      className={styles.select}
-                      value={userForm.role || 'employee'}
-                      onChange={(e) => setUserForm((f) => ({ ...f, role: e.target.value, departmentId: e.target.value === 'employee' ? f.departmentId : null }))}
-                    >
-                      {(roles || []).map((r) => (
-                        <option key={r.id} value={r.id}>{r.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                <label className={styles.field}>
+                  <span>الدور</span>
+                  <select
+                    className={styles.select}
+                    value={userForm.role || 'employee'}
+                    onChange={(e) => setUserForm((f) => ({ ...f, role: e.target.value }))}
+                  >
+                    {(roles || []).map((r) => (
+                      <option key={r.id} value={r.id}>{r.name}</option>
+                    ))}
+                  </select>
+                </label>
                 <label className={styles.field}>
                   <span>القسم</span>
                   <select
@@ -1572,8 +1583,8 @@ export default function AdminDashboard() {
           </section>
         )}
 
-        {/* --- الأدوار: للمدير العام فقط — إدارة الأدوار وصلاحياتها --- */}
-        {activeTab === 'roles' && isSuperAdmin && (
+        {/* --- الأدوار: لمن عنده صلاحية permissions.edit --- */}
+        {activeTab === 'roles' && hasPermission('permissions.edit') && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>الأدوار</h3>
             <p className={styles.sectionHint}>أضف أدواراً جديدة وحدد صلاحيات كل دور. التغييرات تُحفظ فوراً.</p>
@@ -1585,7 +1596,10 @@ export default function AdminDashboard() {
                 <ul className={styles.list}>
                   {(roles || []).map((r) => (
                     <li key={r.id} className={styles.listItem}>
-                      <strong>{r.name}</strong>
+                      <div>
+                        <strong>{r.name}</strong>
+                        {r.description && <p className={styles.meta} style={{ margin: '0.15rem 0 0' }}>{r.description}</p>}
+                      </div>
                       <div className={styles.actions}>
                         <button
                           type="button"
@@ -1594,7 +1608,7 @@ export default function AdminDashboard() {
                         >
                           {permissionsPanel === r.id ? 'إغلاق الصلاحيات' : 'إدارة الصلاحيات'}
                         </button>
-                        <button type="button" className={styles.secondaryBtn} onClick={() => editRoleName(r)}>تعديل الاسم</button>
+                        <button type="button" className={styles.secondaryBtn} onClick={() => { setPermissionsPanel(null); editRoleName(r); }}>تعديل</button>
                         <button type="button" className={styles.dangerBtn} onClick={() => deleteRole(r.id)}>حذف</button>
                       </div>
                     </li>
@@ -1603,10 +1617,14 @@ export default function AdminDashboard() {
               </>
             ) : (
               <div className={styles.formCard}>
-                <h4>{roleForm.id ? 'تعديل اسم الدور' : 'إضافة دور جديد'}</h4>
+                <h4>{roleForm.id ? 'تعديل الدور' : 'إضافة دور جديد'}</h4>
                 <label className={styles.field}>
                   <span>اسم الدور</span>
                   <input type="text" value={roleForm.name} onChange={(e) => setRoleForm((f) => ({ ...f, name: e.target.value }))} placeholder="مثال: مدير فرع" />
+                </label>
+                <label className={styles.field}>
+                  <span>وصف الدور (اختياري)</span>
+                  <input type="text" value={roleForm.description || ''} onChange={(e) => setRoleForm((f) => ({ ...f, description: e.target.value }))} placeholder="مثال: مسؤول عن إدارة الفروع الإقليمية" />
                 </label>
                 <div className={styles.formActions}>
                   <button type="button" className={styles.submitBtn} onClick={saveRole}>حفظ</button>
@@ -1615,8 +1633,8 @@ export default function AdminDashboard() {
               </div>
             )}
 
-            {/* لوحة إدارة الصلاحيات */}
-            {permissionsPanel && (() => {
+            {/* لوحة إدارة الصلاحيات — تظهر عند الضغط على "إدارة الصلاحيات" */}
+            {permissionsPanel && !roleForm && (() => {
               const editedRole = (roles || []).find((r) => r.id === permissionsPanel);
               if (!editedRole) return null;
               return (
@@ -1635,14 +1653,21 @@ export default function AdminDashboard() {
                           </div>
                         </div>
                         <div className={styles.permList}>
-                          {group.keys.map((key) => (
-                            <label key={key} className={styles.permRow}>
-                              <div className={`${styles.toggle} ${editedRole.permissions[key] ? styles.toggleOn : ''}`} onClick={() => toggleRolePermission(permissionsPanel, key)}>
-                                <div className={styles.toggleThumb} />
+                          {group.keys.map((key) => {
+                            const isOn = Boolean(editedRole.permissions[key]);
+                            return (
+                              <div
+                                key={key}
+                                className={`${styles.permRow} ${isOn ? styles.permRowOn : ''}`}
+                                onClick={() => toggleRolePermission(permissionsPanel, key)}
+                              >
+                                <span className={styles.permLabel}>{ALL_PERMISSIONS[key]}</span>
+                                <div className={`${styles.permToggle} ${isOn ? styles.permToggleOn : ''}`}>
+                                  <div className={styles.permToggleThumb} />
+                                </div>
                               </div>
-                              <span className={styles.permLabel}>{ALL_PERMISSIONS[key]}</span>
-                            </label>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     );

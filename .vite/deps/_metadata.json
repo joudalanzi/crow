@@ -1,8 +1,34 @@
 {
-  "hash": "f9587d41",
+  "hash": "37216322",
   "configHash": "03a968a9",
-  "lockfileHash": "72533b56",
-  "browserHash": "3b513d1d",
-  "optimized": {},
-  "chunks": {}
+  "lockfileHash": "22bd3a9a",
+  "browserHash": "6681dca0",
+  "optimized": {
+    "react": {
+      "src": "../../node_modules/react/index.js",
+      "file": "react.js",
+      "fileHash": "260005be",
+      "needsInterop": true
+    },
+    "react-dom/client": {
+      "src": "../../node_modules/react-dom/client.js",
+      "file": "react-dom_client.js",
+      "fileHash": "4777fb41",
+      "needsInterop": true
+    },
+    "react-router-dom": {
+      "src": "../../node_modules/react-router-dom/dist/index.js",
+      "file": "react-router-dom.js",
+      "fileHash": "1a07fd0b",
+      "needsInterop": false
+    }
+  },
+  "chunks": {
+    "chunk-QPG7G3M7": {
+      "file": "chunk-QPG7G3M7.js"
+    },
+    "chunk-UTEJFLXC": {
+      "file": "chunk-UTEJFLXC.js"
+    }
+  }
 }

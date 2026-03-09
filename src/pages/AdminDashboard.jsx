@@ -519,11 +519,7 @@ export default function AdminDashboard() {
   const deptName = (id) => (departments || []).find((d) => d.id === id)?.name || id;
   const userName = (id) => (users || []).find((u) => u.id === id)?.name || id;
 
-  // الأدوار التي يظهرها المدير العادي في نموذج المستخدمين (موظف ومشرف فقط — لا مدير ولا مدير عام)
-  const allowedRolesForAdmin = ['employee', 'supervisor'];
-  const roleOptions = isSuperAdmin
-    ? ['super_admin', 'admin', 'supervisor', 'employee']
-    : allowedRolesForAdmin;
+  const roleOptions = ['super_admin', 'admin', 'supervisor', 'employee'];
 
   return (
     <div className={styles.layout} dir="rtl">
@@ -1385,9 +1381,6 @@ export default function AdminDashboard() {
                       <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
                     ))}
                   </select>
-                  {!isSuperAdmin && (
-                    <span className={styles.fieldHint}>المدير العادي لا يستطيع تعيين مدير أو مدير عام — فقط موظف أو مشرف.</span>
-                  )}
                 </label>
                 {userForm.role === 'employee' && (
                   <label className={styles.field}>

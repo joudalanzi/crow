@@ -25,7 +25,7 @@ export default function BlogPage() {
                 <article key={a.id} id={`article-${a.id}`} className={styles.article}>
                   {a.image && (
                     <div className={styles.articleImageWrap}>
-                      <img src={a.image} alt="" className={styles.articleImage} loading="lazy" decoding="async" />
+                      <img src={a.image} alt="" className={styles.articleImage} loading="eager" decoding="async" />
                     </div>
                   )}
                   <div className={styles.articleBody}>

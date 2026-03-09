@@ -39,7 +39,7 @@ function Footer() {
                 alt=""
                 className={styles.brandLogo}
                 decoding="async"
-                loading="lazy"
+                loading="eager"
                 onError={() => setLogoError(true)}
                 style={logoError ? { display: 'none' } : undefined}
               />

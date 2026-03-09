@@ -15,7 +15,7 @@ function GalleryImage({ src }) {
         <img
           src={src}
           alt=""
-          loading="lazy"
+          loading="eager"
           decoding="async"
           fetchPriority="low"
           onLoad={() => setLoaded(true)}
@@ -51,7 +51,7 @@ function Services() {
             <div key={s.id} className={`${styles.card} ${s.customImage ? styles.cardWithImage : ''} reveal`}>
               {s.customImage ? (
                 <div className={styles.cardImageWrap}>
-                  <img src={s.customImage} alt="" loading="lazy" decoding="async" />
+                  <img src={s.customImage} alt="" loading="eager" decoding="async" />
                 </div>
               ) : (
                 <div className={styles.iconWrap}>
@@ -114,7 +114,7 @@ function Services() {
                 {virtualEventsItems.map((item) => (
                   <div key={item.id} className={styles.captureItem}>
                     <div className={styles.captureThumb}>
-                      {item.image && <img src={item.image} alt="" className={styles.captureImg} loading="lazy" decoding="async" />}
+                      {item.image && <img src={item.image} alt="" className={styles.captureImg} loading="eager" decoding="async" />}
                     </div>
                     <span className={styles.captureName}>{item.title}</span>
                   </div>

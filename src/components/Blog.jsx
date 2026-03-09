@@ -20,7 +20,7 @@ function Blog() {
             {articles.map((a) => (
               <article key={a.id} className={`${styles.card} reveal`}>
                 <div className={styles.imageArea}>
-                  {a.image && <img src={a.image} alt="" className={styles.cardImage} loading="lazy" decoding="async" />}
+                  {a.image && <img src={a.image} alt="" className={styles.cardImage} loading="eager" decoding="async" />}
                 </div>
                 <div className={styles.content}>
                   <span className={styles.category}>{a.category}</span>

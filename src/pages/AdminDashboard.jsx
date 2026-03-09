@@ -323,10 +323,22 @@ export default function AdminDashboard() {
     );
   };
 
-  // المشرف يُشعر الموظف: تم التوفير أو إلغاء الحجز
+  // المشرف يُشعر الموظف بالتوفير
   const supervisorNotifyEmployee = (empRequestId, newStatus = 'resolved') => {
     setEmployeeRequests((prev) =>
       prev.map((r) => (r.id === empRequestId ? { ...r, status: newStatus } : r))
+    );
+  };
+
+  // المشرف يلغي الحجز الفعلي ويشعر الموظف
+  const supervisorCancelBookingAndNotify = (empRequestId) => {
+    if (selectedBookingId) {
+      setBookings((prev) =>
+        prev.map((b) => (b.id == selectedBookingId ? { ...b, status: 'cancelled' } : b))
+      );
+    }
+    setEmployeeRequests((prev) =>
+      prev.map((r) => (r.id === empRequestId ? { ...r, status: 'cancelled' } : r))
     );
   };
 
@@ -973,8 +985,8 @@ export default function AdminDashboard() {
                                     </button>
                                   )}
                                   {role === 'supervisor' && r.status === 'escalated' && linkedSupReq?.status === 'cancelled' && (
-                                    <button type="button" className={styles.cancelBookingBtn} onClick={() => supervisorNotifyEmployee(r.id, 'cancelled')}>
-                                      إشعار الموظف: إلغاء الحجز ✗
+                                    <button type="button" className={styles.cancelBookingBtn} onClick={() => supervisorCancelBookingAndNotify(r.id)}>
+                                      إلغاء الحجز وإشعار الموظف ✗
                                     </button>
                                   )}
                                 </div>

@@ -3,13 +3,12 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useAppData } from '../context/AppDataContext';
 import { compressAndReadAsDataUrl } from '../utils/imageStorage';
-import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS } from '../constants/roles';
+import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS, ALL_PERMISSIONS, PERMISSION_GROUPS } from '../constants/roles';
 import styles from './AdminDashboard.module.css';
 
 // --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
 function getTabs(role) {
   const tabs = [{ id: 'projects', label: 'المشاريع' }];
-  // المدونة والفعاليات: لا تظهر للموظف (ما يقدر يضيف أو يعدّل)
   if (role !== 'employee') {
     tabs.push({ id: 'services', label: 'إدارة الفعاليات والخدمات' });
     tabs.push({ id: 'blog', label: 'إدارة المدونة' });
@@ -17,10 +16,10 @@ function getTabs(role) {
   if (role === 'super_admin' || role === 'admin') {
     tabs.push({ id: 'departments', label: 'الأقسام' });
     tabs.push({ id: 'products', label: 'المنتجات' });
-    tabs.push({ id: 'users', label: 'الموظفين' });
   }
   if (role === 'super_admin') {
-    tabs.push({ id: 'permissions', label: 'الصلاحيات' });
+    tabs.push({ id: 'employees', label: 'الموظفين' });
+    tabs.push({ id: 'roles', label: 'الأدوار' });
   }
   return tabs;
 }
@@ -40,7 +39,7 @@ function inferBookingType(subject = '') {
 }
 
 export default function AdminDashboard() {
-  const { user, logout, role, canAssignTasks, canEditProductSelection, canManageUsers, canManageDepartments, canManageProducts, isSuperAdmin } = useAuth();
+  const { user, logout, role, canAssignTasks, canEditProductSelection, canManageUsers, canManageDepartments, canManageProducts, isSuperAdmin, hasPermission, refreshPermissions } = useAuth();
   const {
     services,
     setServices,
@@ -68,6 +67,8 @@ export default function AdminDashboard() {
     setEmployeeRequests,
     supervisorRequests = [],
     setSupervisorRequests,
+    roles = [],
+    setRoles,
   } = useAppData();
   const navigate = useNavigate();
   const tabs = getTabs(role);
@@ -80,6 +81,8 @@ export default function AdminDashboard() {
   const [departmentForm, setDepartmentForm] = useState(null);
   const [productForm, setProductForm] = useState(null);
   const [userForm, setUserForm] = useState(null);
+  const [roleForm, setRoleForm] = useState(null); // { id, name }
+  const [permissionsPanel, setPermissionsPanel] = useState(null); // roleId being edited
   const [privateComment, setPrivateComment] = useState('');
   const [taskDetailAcknowledged, setTaskDetailAcknowledged] = useState(false);
   const [requestForm, setRequestForm] = useState(null); // { type: 'missing_product'|'product_booked', productId: '' }
@@ -87,6 +90,7 @@ export default function AdminDashboard() {
   const articleFileRef = useRef(null);
   const galleryFileRef = useRef(null);
   const virtualEventFileRef = useRef(null);
+  const productFileRef = useRef(null);
   const [galleryEditIndex, setGalleryEditIndex] = useState(null);
   const [virtualEventForm, setVirtualEventForm] = useState(null);
 
@@ -494,12 +498,18 @@ export default function AdminDashboard() {
   const deleteDepartment = (id) => setDepartments((prev) => prev.filter((d) => d.id !== id));
 
   // Products (Admin only) - use resources as products
-  const addProduct = () => setProductForm({ id: null, name: '', category: 'photo' });
-  const editProduct = (p) => setProductForm({ ...p });
+  const addProduct = () => setProductForm({ id: null, name: '', description: '', image: '', departmentId: '', usageCap: {} });
+  const editProduct = (p) => setProductForm({ ...p, description: p.description || '', image: p.image || '', departmentId: p.departmentId || '', usageCap: p.usageCap || {} });
   const cancelProductForm = () => setProductForm(null);
   const saveProduct = () => {
     if (!productForm?.name?.trim()) return;
-    const payload = { name: productForm.name, category: productForm.category || 'photo' };
+    const payload = {
+      name: productForm.name,
+      description: productForm.description || '',
+      image: productForm.image || '',
+      departmentId: productForm.departmentId || null,
+      usageCap: productForm.usageCap || {},
+    };
     if (productForm.id) {
       setResources((prev) => prev.map((x) => (x.id === productForm.id ? { ...x, ...payload } : x)));
     } else {
@@ -508,6 +518,15 @@ export default function AdminDashboard() {
     setProductForm(null);
   };
   const deleteProduct = (id) => setResources((prev) => prev.filter((x) => x.id !== id));
+  const onProductImageChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressAndReadAsDataUrl(file);
+      setProductForm((f) => (f ? { ...f, image: dataUrl } : f));
+    } catch (_) {}
+    e.target.value = '';
+  };
 
   // Users (Admin only)
   const addUser = () => setUserForm({ id: null, username: '', password: '', role: 'employee', name: '', departmentId: '' });
@@ -531,17 +550,49 @@ export default function AdminDashboard() {
   };
   const deleteUser = (id) => setUsers((prev) => prev.filter((u) => u.id !== id));
 
-  // الصلاحيات: المدير العام فقط يقدر يغيّر دور أي مستخدم (موظف ↔ مشرف ↔ مدير ↔ مدير عام)
-  const setUserRole = (userId, newRole) => {
-    setUsers((prev) =>
-      prev.map((u) => (u.id === userId ? { ...u, role: newRole, departmentId: newRole === 'employee' ? u.departmentId : null } : u))
+  // الأدوار: إدارة الأدوار وصلاحياتها (المدير العام فقط)
+  const addRole = () => setRoleForm({ id: null, name: '' });
+  const editRoleName = (r) => setRoleForm({ id: r.id, name: r.name });
+  const cancelRoleForm = () => setRoleForm(null);
+  const saveRole = () => {
+    if (!roleForm?.name?.trim()) return;
+    if (roleForm.id) {
+      setRoles((prev) => prev.map((r) => (r.id === roleForm.id ? { ...r, name: roleForm.name } : r)));
+    } else {
+      const newId = 'role-' + Date.now();
+      setRoles((prev) => [...prev, { id: newId, name: roleForm.name, permissions: {} }]);
+    }
+    setRoleForm(null);
+  };
+  const deleteRole = (id) => {
+    setRoles((prev) => prev.filter((r) => r.id !== id));
+    if (permissionsPanel === id) setPermissionsPanel(null);
+  };
+  const toggleRolePermission = (roleId, permKey) => {
+    setRoles((prev) =>
+      prev.map((r) =>
+        r.id === roleId
+          ? { ...r, permissions: { ...r.permissions, [permKey]: !r.permissions[permKey] } }
+          : r
+      )
+    );
+  };
+  const setAllGroupPermissions = (roleId, keys, value) => {
+    setRoles((prev) =>
+      prev.map((r) => {
+        if (r.id !== roleId) return r;
+        const updated = { ...r.permissions };
+        keys.forEach((k) => { updated[k] = value; });
+        return { ...r, permissions: updated };
+      })
     );
   };
 
   const deptName = (id) => (departments || []).find((d) => d.id === id)?.name || id;
   const userName = (id) => (users || []).find((u) => u.id === id)?.name || id;
+  const roleName = (id) => (roles || []).find((r) => r.id === id)?.name || ROLE_LABELS[id] || id;
 
-  const roleOptions = ['super_admin', 'admin', 'supervisor', 'employee'];
+  const roleOptions = (roles || []).map((r) => r.id);
 
   return (
     <div className={styles.layout} dir="rtl">
@@ -1324,20 +1375,43 @@ export default function AdminDashboard() {
         {activeTab === 'products' && canManageProducts && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>المنتجات</h3>
+            <input ref={productFileRef} type="file" accept="image/*" onChange={onProductImageChange} className={styles.hiddenInput} aria-hidden />
             {!productForm ? (
               <>
                 <button type="button" className={styles.addBtn} onClick={addProduct}>إضافة منتج</button>
-                <ul className={styles.list}>
-                  {(resources || []).map((p) => (
-                    <li key={p.id} className={styles.listItem}>
-                      <span><strong>{p.name}</strong> <span className={styles.meta}>({p.category})</span></span>
-                      <div className={styles.actions}>
-                        <button type="button" className={styles.secondaryBtn} onClick={() => editProduct(p)}>تعديل</button>
-                        <button type="button" className={styles.dangerBtn} onClick={() => deleteProduct(p.id)}>حذف</button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>صورة</th>
+                        <th>اسم المنتج</th>
+                        <th>القسم</th>
+                        <th>الوصف</th>
+                        <th>إجراءات</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(resources || []).map((p) => (
+                        <tr key={p.id}>
+                          <td>
+                            {p.image
+                              ? <img src={p.image} alt={p.name} style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 6 }} />
+                              : <span className={styles.meta}>—</span>}
+                          </td>
+                          <td><strong>{p.name}</strong></td>
+                          <td>{deptName(p.departmentId)}</td>
+                          <td><span className={styles.meta}>{(p.description || '').slice(0, 40)}{(p.description || '').length > 40 ? '…' : ''}</span></td>
+                          <td>
+                            <div className={styles.actions}>
+                              <button type="button" className={styles.secondaryBtn} onClick={() => editProduct(p)}>تعديل</button>
+                              <button type="button" className={styles.dangerBtn} onClick={() => deleteProduct(p.id)}>حذف</button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </>
             ) : (
               <div className={styles.formCard}>
@@ -1347,18 +1421,54 @@ export default function AdminDashboard() {
                   <input type="text" value={productForm.name} onChange={(e) => setProductForm((f) => ({ ...f, name: e.target.value }))} placeholder="اسم المنتج" />
                 </label>
                 <label className={styles.field}>
-                  <span>الفئة</span>
+                  <span>وصف المنتج</span>
+                  <textarea rows={3} value={productForm.description || ''} onChange={(e) => setProductForm((f) => ({ ...f, description: e.target.value }))} placeholder="وصف المنتج..." className={styles.textarea} />
+                </label>
+                <div className={styles.field}>
+                  <span>صورة المنتج</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.25rem' }}>
+                    {productForm.image && <img src={productForm.image} alt="" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 8 }} />}
+                    <button type="button" className={styles.secondaryBtn} onClick={() => productFileRef.current?.click()}>
+                      {productForm.image ? 'تغيير الصورة' : 'رفع صورة'}
+                    </button>
+                    {productForm.image && <button type="button" className={styles.dangerBtn} onClick={() => setProductForm((f) => ({ ...f, image: '' }))}>حذف</button>}
+                  </div>
+                </div>
+                <label className={styles.field}>
+                  <span>القسم التابع له</span>
                   <select
                     className={styles.select}
-                    value={productForm.category || 'photo'}
-                    onChange={(e) => setProductForm((f) => ({ ...f, category: e.target.value }))}
+                    value={productForm.departmentId || ''}
+                    onChange={(e) => setProductForm((f) => ({ ...f, departmentId: e.target.value || null }))}
                   >
-                    <option value="photo">تصوير</option>
-                    <option value="editing">مونتاج</option>
-                    <option value="design">تصميم</option>
-                    <option value="events">فعاليات</option>
+                    <option value="">بدون قسم</option>
+                    {(departments || []).map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
                   </select>
                 </label>
+                <div className={styles.field}>
+                  <span>سقف الاستخدام لكل قسم</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.25rem' }}>
+                    {(departments || []).map((d) => (
+                      <label key={d.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem' }}>
+                        <span style={{ minWidth: 100 }}>{d.name}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          style={{ width: 70 }}
+                          value={(productForm.usageCap || {})[d.id] ?? ''}
+                          placeholder="غير محدود"
+                          onChange={(e) => setProductForm((f) => ({
+                            ...f,
+                            usageCap: { ...f.usageCap, [d.id]: e.target.value === '' ? undefined : Number(e.target.value) }
+                          }))}
+                        />
+                        <span className={styles.meta}>مرة كحد أقصى</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
                 <div className={styles.formActions}>
                   <button type="button" className={styles.submitBtn} onClick={saveProduct}>حفظ</button>
                   <button type="button" className={styles.secondaryBtn} onClick={cancelProductForm}>إلغاء</button>
@@ -1368,24 +1478,42 @@ export default function AdminDashboard() {
           </section>
         )}
 
-        {/* --- Users (Admin only) --- */}
-        {activeTab === 'users' && canManageUsers && (
+        {/* --- Employees (super_admin only) --- */}
+        {activeTab === 'employees' && isSuperAdmin && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>الموظفين</h3>
             {!userForm ? (
               <>
                 <button type="button" className={styles.addBtn} onClick={addUser}>إضافة موظف</button>
-                <ul className={styles.list}>
-                  {(users || []).map((u) => (
-                    <li key={u.id} className={styles.listItem}>
-                      <span><strong>{u.name}</strong> ({u.username}) — {ROLE_LABELS[u.role] || u.role} {u.departmentId ? ` — ${deptName(u.departmentId)}` : ''}</span>
-                      <div className={styles.actions}>
-                        <button type="button" className={styles.secondaryBtn} onClick={() => editUser(u)}>تعديل</button>
-                        <button type="button" className={styles.dangerBtn} onClick={() => deleteUser(u.id)}>حذف</button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>الاسم</th>
+                        <th>اسم الدخول</th>
+                        <th>الدور</th>
+                        <th>القسم</th>
+                        <th>إجراءات</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(users || []).map((u) => (
+                        <tr key={u.id}>
+                          <td><strong>{u.name}</strong></td>
+                          <td>{u.username}</td>
+                          <td>{roleName(u.role)}</td>
+                          <td>{u.departmentId ? deptName(u.departmentId) : '—'}</td>
+                          <td>
+                            <div className={styles.actions}>
+                              <button type="button" className={styles.secondaryBtn} onClick={() => editUser(u)}>تعديل</button>
+                              <button type="button" className={styles.dangerBtn} onClick={() => deleteUser(u.id)}>حذف</button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </>
             ) : (
               <div className={styles.formCard}>
@@ -1395,40 +1523,46 @@ export default function AdminDashboard() {
                   <input type="text" value={userForm.username} onChange={(e) => setUserForm((f) => ({ ...f, username: e.target.value }))} placeholder="username" />
                 </label>
                 <label className={styles.field}>
-                  <span>كلمة السر {userForm.id && '(اتركها فارغة للإبقاء على الحالية)'}</span>
+                  <span>كلمة السر {userForm.id ? '(اتركها فارغة للإبقاء على الحالية)' : ''}</span>
                   <input type="password" value={userForm.password || ''} onChange={(e) => setUserForm((f) => ({ ...f, password: e.target.value }))} placeholder="كلمة السر" />
                 </label>
                 <label className={styles.field}>
                   <span>الاسم المعروض</span>
                   <input type="text" value={userForm.name} onChange={(e) => setUserForm((f) => ({ ...f, name: e.target.value }))} placeholder="الاسم" />
                 </label>
-                <label className={styles.field}>
-                  <span>الدور</span>
-                  <select
-                    className={styles.select}
-                    value={userForm.role || 'employee'}
-                    onChange={(e) => setUserForm((f) => ({ ...f, role: e.target.value, departmentId: e.target.value === 'employee' ? f.departmentId : null }))}
-                  >
-                    {roleOptions.map((r) => (
-                      <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>
-                    ))}
-                  </select>
-                </label>
-                {userForm.role === 'employee' && (
+                {/* عند الإضافة: اختيار الدور. عند التعديل: عرض الدور الحالي فقط */}
+                {userForm.id ? (
+                  <div className={styles.field}>
+                    <span>الدور</span>
+                    <p className={styles.readonlyValue}>{roleName(userForm.role)}</p>
+                  </div>
+                ) : (
                   <label className={styles.field}>
-                    <span>القسم</span>
+                    <span>الدور</span>
                     <select
                       className={styles.select}
-                      value={userForm.departmentId || ''}
-                      onChange={(e) => setUserForm((f) => ({ ...f, departmentId: e.target.value || null }))}
+                      value={userForm.role || 'employee'}
+                      onChange={(e) => setUserForm((f) => ({ ...f, role: e.target.value, departmentId: e.target.value === 'employee' ? f.departmentId : null }))}
                     >
-                      <option value="">بدون قسم</option>
-                      {(departments || []).map((d) => (
-                        <option key={d.id} value={d.id}>{d.name}</option>
+                      {(roles || []).map((r) => (
+                        <option key={r.id} value={r.id}>{r.name}</option>
                       ))}
                     </select>
                   </label>
                 )}
+                <label className={styles.field}>
+                  <span>القسم</span>
+                  <select
+                    className={styles.select}
+                    value={userForm.departmentId || ''}
+                    onChange={(e) => setUserForm((f) => ({ ...f, departmentId: e.target.value || null }))}
+                  >
+                    <option value="">بدون قسم</option>
+                    {(departments || []).map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                </label>
                 <div className={styles.formActions}>
                   <button type="button" className={styles.submitBtn} onClick={saveUser}>حفظ</button>
                   <button type="button" className={styles.secondaryBtn} onClick={cancelUserForm}>إلغاء</button>
@@ -1438,46 +1572,84 @@ export default function AdminDashboard() {
           </section>
         )}
 
-        {/* --- الصلاحيات: للمدير العام فقط — تغيير دور أي مستخدم (موظف / مشرف / مدير / مدير عام) --- */}
-        {activeTab === 'permissions' && isSuperAdmin && (
+        {/* --- الأدوار: للمدير العام فقط — إدارة الأدوار وصلاحياتها --- */}
+        {activeTab === 'roles' && isSuperAdmin && (
           <section className={styles.section}>
-            <h3 className={styles.sectionTitle}>الصلاحيات</h3>
-            <p className={styles.sectionHint}>
-              يمكنك هنا تغيير دور أي مستخدم: موظف، مشرف، مدير، أو مدير عام. التغيير يُحفظ فوراً.
-            </p>
-            <div className={styles.tableWrap}>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th>الاسم</th>
-                    <th>اسم الدخول</th>
-                    <th>الدور الحالي</th>
-                    <th>تغيير الدور</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(users || []).map((u) => (
-                    <tr key={u.id}>
-                      <td><strong>{u.name}</strong></td>
-                      <td>{u.username}</td>
-                      <td>{ROLE_LABELS[u.role] || u.role}</td>
-                      <td>
-                        <select
-                          className={styles.select}
-                          value={u.role}
-                          onChange={(e) => setUserRole(u.id, e.target.value)}
+            <h3 className={styles.sectionTitle}>الأدوار</h3>
+            <p className={styles.sectionHint}>أضف أدواراً جديدة وحدد صلاحيات كل دور. التغييرات تُحفظ فوراً.</p>
+
+            {/* قائمة الأدوار */}
+            {!roleForm ? (
+              <>
+                <button type="button" className={styles.addBtn} onClick={addRole}>إضافة دور جديد</button>
+                <ul className={styles.list}>
+                  {(roles || []).map((r) => (
+                    <li key={r.id} className={styles.listItem}>
+                      <strong>{r.name}</strong>
+                      <div className={styles.actions}>
+                        <button
+                          type="button"
+                          className={permissionsPanel === r.id ? styles.submitBtn : styles.secondaryBtn}
+                          onClick={() => setPermissionsPanel((prev) => (prev === r.id ? null : r.id))}
                         >
-                          <option value="super_admin">{ROLE_LABELS.super_admin}</option>
-                          <option value="admin">{ROLE_LABELS.admin}</option>
-                          <option value="supervisor">{ROLE_LABELS.supervisor}</option>
-                          <option value="employee">{ROLE_LABELS.employee}</option>
-                        </select>
-                      </td>
-                    </tr>
+                          {permissionsPanel === r.id ? 'إغلاق الصلاحيات' : 'إدارة الصلاحيات'}
+                        </button>
+                        <button type="button" className={styles.secondaryBtn} onClick={() => editRoleName(r)}>تعديل الاسم</button>
+                        <button type="button" className={styles.dangerBtn} onClick={() => deleteRole(r.id)}>حذف</button>
+                      </div>
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </ul>
+              </>
+            ) : (
+              <div className={styles.formCard}>
+                <h4>{roleForm.id ? 'تعديل اسم الدور' : 'إضافة دور جديد'}</h4>
+                <label className={styles.field}>
+                  <span>اسم الدور</span>
+                  <input type="text" value={roleForm.name} onChange={(e) => setRoleForm((f) => ({ ...f, name: e.target.value }))} placeholder="مثال: مدير فرع" />
+                </label>
+                <div className={styles.formActions}>
+                  <button type="button" className={styles.submitBtn} onClick={saveRole}>حفظ</button>
+                  <button type="button" className={styles.secondaryBtn} onClick={cancelRoleForm}>إلغاء</button>
+                </div>
+              </div>
+            )}
+
+            {/* لوحة إدارة الصلاحيات */}
+            {permissionsPanel && (() => {
+              const editedRole = (roles || []).find((r) => r.id === permissionsPanel);
+              if (!editedRole) return null;
+              return (
+                <div className={styles.permissionsPanel}>
+                  <h4 className={styles.permissionsPanelTitle}>صلاحيات دور: {editedRole.name}</h4>
+                  {PERMISSION_GROUPS.map((group) => {
+                    const allOn = group.keys.every((k) => editedRole.permissions[k]);
+                    const allOff = group.keys.every((k) => !editedRole.permissions[k]);
+                    return (
+                      <div key={group.label} className={styles.permGroup}>
+                        <div className={styles.permGroupHeader}>
+                          <span className={styles.permGroupLabel}>{group.label}</span>
+                          <div style={{ display: 'flex', gap: '0.4rem' }}>
+                            <button type="button" className={styles.permBulkBtn} disabled={allOn} onClick={() => setAllGroupPermissions(permissionsPanel, group.keys, true)}>تفعيل الكل</button>
+                            <button type="button" className={styles.permBulkBtn} disabled={allOff} onClick={() => setAllGroupPermissions(permissionsPanel, group.keys, false)}>إيقاف الكل</button>
+                          </div>
+                        </div>
+                        <div className={styles.permList}>
+                          {group.keys.map((key) => (
+                            <label key={key} className={styles.permRow}>
+                              <div className={`${styles.toggle} ${editedRole.permissions[key] ? styles.toggleOn : ''}`} onClick={() => toggleRolePermission(permissionsPanel, key)}>
+                                <div className={styles.toggleThumb} />
+                              </div>
+                              <span className={styles.permLabel}>{ALL_PERMISSIONS[key]}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </section>
         )}
       </main>

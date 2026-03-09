@@ -40,3 +40,122 @@ export const PRODUCT_LIVE_STATUS = {
   BOOKED_THIS_DATE: 'booked_this_date',
   UNAVAILABLE: 'unavailable',
 };
+
+// --- قائمة الصلاحيات الكاملة (42 صلاحية) ---
+export const ALL_PERMISSIONS = {
+  // الحجوزات
+  'bookings.view':         'عرض قائمة الحجوزات',
+  'bookings.edit':         'تعديل حجز',
+  'bookings.delete':       'حذف حجز',
+  'bookings.changeStatus': 'تغيير حالة الحجز',
+  // المهام
+  'tasks.add':          'إضافة مهمة لحجز',
+  'tasks.edit':         'تعديل مهمة',
+  'tasks.delete':       'حذف مهمة',
+  'tasks.changeStatus': 'تغيير حالة المهمة',
+  // المنتجات وحجز الموارد
+  'resources.viewTable':       'عرض جدول المنتجات وحالتها',
+  'resources.book':            'حجز منتج',
+  'resources.requestMissing':  'طلب دعم — منتج غير موجود',
+  'resources.requestBooked':   'طلب دعم — منتج محجوز في التاريخ',
+  'resources.notes':           'كتابة ملاحظات خاصة',
+  'resources.acknowledgment':  'الإقرار بالاستلام والتوقيع',
+  // نظام طلبات الدعم
+  'support.viewEmployeeRequests': 'استقبال طلبات الموظفين وعرضها',
+  'support.escalateToAdmin':      'إرسال طلب الموظف للمدير (تصعيد)',
+  'support.notifyEmployee':       'إشعار الموظف بالنتيجة — تم التوفير',
+  'support.cancelAndNotify':      'إلغاء الحجز وإشعار الموظف',
+  'support.resolveRequest':       'البت في طلب المشرف — تم التوفير',
+  'support.cancelRequest':        'البت في طلب المشرف — إلغاء الحجز',
+  // الأقسام
+  'departments.view':   'عرض الأقسام',
+  'departments.add':    'إضافة قسم',
+  'departments.edit':   'تعديل قسم',
+  'departments.delete': 'حذف قسم',
+  // المنتجات (الإدارة)
+  'products.view':   'عرض المنتجات',
+  'products.add':    'إضافة منتج',
+  'products.edit':   'تعديل منتج',
+  'products.delete': 'حذف منتج',
+  // الموظفين (المستخدمين)
+  'users.view':   'عرض قائمة الموظفين',
+  'users.add':    'إضافة موظف',
+  'users.edit':   'تعديل موظف',
+  'users.delete': 'حذف موظف',
+  // الفعاليات والخدمات
+  'services.view':          'عرض الخدمات',
+  'services.add':           'إضافة خدمة/فعالية',
+  'services.edit':          'تعديل خدمة/فعالية',
+  'services.delete':        'حذف خدمة/فعالية',
+  'services.galleryAdd':    'إضافة صورة لمعرض الأعمال',
+  'services.galleryEdit':   'تغيير صورة من المعرض',
+  'services.galleryDelete': 'حذف صورة من المعرض',
+  'services.virtualAdd':    'إضافة فعالية افتراضية',
+  'services.virtualEdit':   'تعديل فعالية افتراضية',
+  'services.virtualDelete': 'حذف فعالية افتراضية',
+  // المدونة
+  'blog.view':   'عرض المقالات',
+  'blog.add':    'إضافة مقال',
+  'blog.edit':   'تعديل مقال',
+  'blog.delete': 'حذف مقال',
+  // الصلاحيات
+  'permissions.view': 'عرض صلاحيات المستخدمين',
+  'permissions.edit': 'تعديل دور/صلاحية أي مستخدم',
+};
+
+// مجموعات الصلاحيات للعرض في واجهة الإدارة
+export const PERMISSION_GROUPS = [
+  { label: 'الحجوزات',             keys: ['bookings.view','bookings.edit','bookings.delete','bookings.changeStatus'] },
+  { label: 'المهام',               keys: ['tasks.add','tasks.edit','tasks.delete','tasks.changeStatus'] },
+  { label: 'المنتجات وحجز الموارد', keys: ['resources.viewTable','resources.book','resources.requestMissing','resources.requestBooked','resources.notes','resources.acknowledgment'] },
+  { label: 'نظام طلبات الدعم',     keys: ['support.viewEmployeeRequests','support.escalateToAdmin','support.notifyEmployee','support.cancelAndNotify','support.resolveRequest','support.cancelRequest'] },
+  { label: 'الأقسام',              keys: ['departments.view','departments.add','departments.edit','departments.delete'] },
+  { label: 'المنتجات (الإدارة)',   keys: ['products.view','products.add','products.edit','products.delete'] },
+  { label: 'الموظفين',             keys: ['users.view','users.add','users.edit','users.delete'] },
+  { label: 'الفعاليات والخدمات',   keys: ['services.view','services.add','services.edit','services.delete','services.galleryAdd','services.galleryEdit','services.galleryDelete','services.virtualAdd','services.virtualEdit','services.virtualDelete'] },
+  { label: 'المدونة',              keys: ['blog.view','blog.add','blog.edit','blog.delete'] },
+  { label: 'الصلاحيات',            keys: ['permissions.view','permissions.edit'] },
+];
+
+// الصلاحيات الافتراضية لكل دور
+const allTrue = Object.fromEntries(Object.keys(ALL_PERMISSIONS).map((k) => [k, true]));
+
+export const DEFAULT_ROLE_PERMISSIONS = {
+  super_admin: { ...allTrue },
+  admin: {
+    'bookings.view': true, 'bookings.edit': true, 'bookings.delete': true, 'bookings.changeStatus': true,
+    'tasks.add': true, 'tasks.edit': true, 'tasks.delete': true, 'tasks.changeStatus': true,
+    'resources.viewTable': true, 'resources.book': false, 'resources.requestMissing': false, 'resources.requestBooked': false, 'resources.notes': false, 'resources.acknowledgment': false,
+    'support.viewEmployeeRequests': true, 'support.escalateToAdmin': false, 'support.notifyEmployee': false, 'support.cancelAndNotify': false, 'support.resolveRequest': true, 'support.cancelRequest': true,
+    'departments.view': true, 'departments.add': true, 'departments.edit': true, 'departments.delete': true,
+    'products.view': true, 'products.add': true, 'products.edit': true, 'products.delete': true,
+    'users.view': true, 'users.add': true, 'users.edit': true, 'users.delete': true,
+    'services.view': true, 'services.add': true, 'services.edit': true, 'services.delete': true, 'services.galleryAdd': true, 'services.galleryEdit': true, 'services.galleryDelete': true, 'services.virtualAdd': true, 'services.virtualEdit': true, 'services.virtualDelete': true,
+    'blog.view': true, 'blog.add': true, 'blog.edit': true, 'blog.delete': true,
+    'permissions.view': false, 'permissions.edit': false,
+  },
+  supervisor: {
+    'bookings.view': true, 'bookings.edit': false, 'bookings.delete': false, 'bookings.changeStatus': false,
+    'tasks.add': true, 'tasks.edit': true, 'tasks.delete': true, 'tasks.changeStatus': true,
+    'resources.viewTable': true, 'resources.book': false, 'resources.requestMissing': false, 'resources.requestBooked': false, 'resources.notes': false, 'resources.acknowledgment': false,
+    'support.viewEmployeeRequests': true, 'support.escalateToAdmin': true, 'support.notifyEmployee': true, 'support.cancelAndNotify': true, 'support.resolveRequest': false, 'support.cancelRequest': false,
+    'departments.view': false, 'departments.add': false, 'departments.edit': false, 'departments.delete': false,
+    'products.view': false, 'products.add': false, 'products.edit': false, 'products.delete': false,
+    'users.view': false, 'users.add': false, 'users.edit': false, 'users.delete': false,
+    'services.view': true, 'services.add': true, 'services.edit': true, 'services.delete': true, 'services.galleryAdd': true, 'services.galleryEdit': true, 'services.galleryDelete': true, 'services.virtualAdd': true, 'services.virtualEdit': true, 'services.virtualDelete': true,
+    'blog.view': true, 'blog.add': true, 'blog.edit': true, 'blog.delete': true,
+    'permissions.view': false, 'permissions.edit': false,
+  },
+  employee: {
+    'bookings.view': true, 'bookings.edit': false, 'bookings.delete': false, 'bookings.changeStatus': false,
+    'tasks.add': false, 'tasks.edit': false, 'tasks.delete': false, 'tasks.changeStatus': false,
+    'resources.viewTable': true, 'resources.book': true, 'resources.requestMissing': true, 'resources.requestBooked': true, 'resources.notes': true, 'resources.acknowledgment': true,
+    'support.viewEmployeeRequests': false, 'support.escalateToAdmin': false, 'support.notifyEmployee': false, 'support.cancelAndNotify': false, 'support.resolveRequest': false, 'support.cancelRequest': false,
+    'departments.view': false, 'departments.add': false, 'departments.edit': false, 'departments.delete': false,
+    'products.view': false, 'products.add': false, 'products.edit': false, 'products.delete': false,
+    'users.view': false, 'users.add': false, 'users.edit': false, 'users.delete': false,
+    'services.view': false, 'services.add': false, 'services.edit': false, 'services.delete': false, 'services.galleryAdd': false, 'services.galleryEdit': false, 'services.galleryDelete': false, 'services.virtualAdd': false, 'services.virtualEdit': false, 'services.virtualDelete': false,
+    'blog.view': false, 'blog.add': false, 'blog.edit': false, 'blog.delete': false,
+    'permissions.view': false, 'permissions.edit': false,
+  },
+};

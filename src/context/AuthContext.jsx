@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { loadDataFromStorage } from '../utils/appStorage';
+import { loadDataFromStorage, saveDataToStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
 
 const STORAGE_KEY = 'ghuraab_admin';
@@ -25,10 +25,10 @@ function setStoredUser(user) {
 }
 
 const DEFAULT_USERS = [
-  { id: '1', username: 'super_admin', password: 'super_admin', role: 'super_admin', name: 'مدير عام (كامل الصلاحيات)', departmentId: null },
-  { id: '2', username: 'admin',       password: 'admin',       role: 'admin',       name: 'مدير',                        departmentId: null },
-  { id: '3', username: 'supervisor',  password: 'supervisor',  role: 'supervisor',  name: 'مشرف',                        departmentId: null },
-  { id: '4', username: 'employee',    password: 'employee',    role: 'employee',    name: 'موظف',                        departmentId: 'dept1' },
+  { id: '1', username: 'super_admin', password: 'super_admin', role: 'super_admin', name: 'مدير عام (كامل الصلاحيات)', departmentId: null,    email: 'super_admin@gharab.com' },
+  { id: '2', username: 'admin',       password: 'admin',       role: 'admin',       name: 'مدير',                        departmentId: null,    email: 'admin@gharab.com' },
+  { id: '3', username: 'supervisor',  password: 'supervisor',  role: 'supervisor',  name: 'مشرف',                        departmentId: null,    email: 'supervisor@gharab.com' },
+  { id: '4', username: 'employee',    password: 'employee',    role: 'employee',    name: 'موظف',                        departmentId: 'dept1', email: 'employee@gharab.com' },
 ];
 
 const DEFAULT_ROLES = [
@@ -65,18 +65,19 @@ export function AuthProvider({ children }) {
     setReady(true);
   }, []);
 
-  const login = async (username, password) => {
+  const login = async (email, password) => {
     const { users, roles } = await getUsersAndRolesFromStorage();
+    // المطابقة بالبريد الإلكتروني أولاً، ثم fallback لاسم المستخدم للحسابات القديمة
     let u = users.find(
-      (x) => String(x.username).toLowerCase() === String(username).toLowerCase() && x.password === password
+      (x) => x.password === password &&
+        (String(x.email || '').toLowerCase() === String(email).toLowerCase() ||
+         String(x.username || '').toLowerCase() === String(email).toLowerCase())
     );
-    if (!u && String(username).toLowerCase() === 'super_admin' && password === 'super_admin') {
-      const legacy = users.find((x) => String(x.username).toLowerCase() === 'super' && x.role === 'super_admin');
-      if (legacy) u = { ...legacy, username: 'super_admin', password: 'super_admin', name: legacy.name || 'مدير عام (كامل الصلاحيات)' };
-    }
     if (!u) {
       u = DEFAULT_USERS.find(
-        (x) => String(x.username).toLowerCase() === String(username).toLowerCase() && x.password === password
+        (x) => x.password === password &&
+          (String(x.email || '').toLowerCase() === String(email).toLowerCase() ||
+           String(x.username || '').toLowerCase() === String(email).toLowerCase())
       );
     }
     if (!u) return false;
@@ -99,6 +100,32 @@ export function AuthProvider({ children }) {
     const { roles } = await getUsersAndRolesFromStorage();
     const permissions = resolvePermissions(user.role, roles);
     const updated = { ...user, permissions };
+    setUser(updated);
+    setStoredUser(updated);
+  };
+
+  // إعادة تعيين كلمة السر (تُستدعى بعد التحقق من الرمز)
+  const resetPassword = async (email, newPassword) => {
+    try {
+      const data = await loadDataFromStorage();
+      const users = Array.isArray(data?.users) ? data.users : DEFAULT_USERS;
+      const idx = users.findIndex(
+        (x) =>
+          String(x.email || '').toLowerCase() === String(email).toLowerCase() ||
+          String(x.username || '').toLowerCase() === String(email).toLowerCase()
+      );
+      if (idx === -1) return false;
+      const updated = users.map((u, i) => (i === idx ? { ...u, password: newPassword } : u));
+      await saveDataToStorage({ ...data, users: updated });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  // تحديث بيانات الملف الشخصي في الجلسة
+  const updateProfile = (fields) => {
+    const updated = { ...user, ...fields };
     setUser(updated);
     setStoredUser(updated);
   };
@@ -129,6 +156,8 @@ export function AuthProvider({ children }) {
       login,
       logout,
       refreshPermissions,
+      resetPassword,
+      updateProfile,
       hasPermission,
       isAdmin,
       isSuperAdmin,

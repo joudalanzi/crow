@@ -1235,3 +1235,152 @@
   min-height: 80px;
   width: 100%;
 }
+
+/* ═══════════════════════════════════════
+   الملف الشخصي
+═══════════════════════════════════════ */
+.profilePage {
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* رأس الصفحة */
+.profileHeader {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  padding: 1.75rem 1.5rem;
+  background: linear-gradient(135deg, var(--primary) 0%, #1d4ed8 100%);
+  border-radius: var(--radius-lg, 14px);
+  color: #fff;
+}
+
+.profileAvatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.8rem;
+  font-weight: 700;
+  flex-shrink: 0;
+  border: 2.5px solid rgba(255,255,255,0.45);
+}
+
+.profileHeaderName {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.profileHeaderRole {
+  font-size: 0.9rem;
+  opacity: 0.82;
+  margin-top: 2px;
+}
+
+/* البطاقات */
+.profileCard {
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg, 14px);
+  padding: 1.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.profileCardTitle {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border-light);
+}
+
+/* شبكة الحقول */
+.profileGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem 1.25rem;
+}
+
+.profilePasswordFields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+.profileField {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.profileLabel {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: none;
+}
+
+.profileInput {
+  padding: 0.6rem 0.9rem;
+  font-family: var(--font);
+  font-size: 0.95rem;
+  border: 1.5px solid var(--border-light);
+  border-radius: 8px;
+  background: var(--bg-white, #fff);
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color 0.18s;
+}
+
+.profileInput:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(37,99,235,0.1);
+}
+
+.profileInputReadonly {
+  background: var(--bg-card, #f5f5f5);
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+/* رسائل النجاح والخطأ */
+.profileSuccess {
+  color: #15803d;
+  background: #dcfce7;
+  border: 1px solid #bbf7d0;
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+.profileError {
+  color: #b91c1c;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+/* أزرار الحفظ */
+.profileActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 560px) {
+  .profileGrid {
+    grid-template-columns: 1fr;
+  }
+}

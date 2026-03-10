@@ -57,10 +57,10 @@ const defaultDepartments = [
 ];
 
 const defaultUsers = [
-  { id: '1', username: 'super_admin', password: 'super_admin', role: 'super_admin', name: 'مدير عام (كامل الصلاحيات)', departmentId: null },
-  { id: '2', username: 'admin',       password: 'admin',       role: 'admin',       name: 'مدير',                        departmentId: null },
-  { id: '3', username: 'supervisor',  password: 'supervisor',  role: 'supervisor',  name: 'مشرف',                        departmentId: null },
-  { id: '4', username: 'employee',    password: 'employee',    role: 'employee',    name: 'موظف',                        departmentId: 'dept1' },
+  { id: '1', username: 'super_admin', password: 'super_admin', role: 'super_admin', name: 'مدير عام (كامل الصلاحيات)', departmentId: null,    mobile: '', email: 'super_admin@gharab.com' },
+  { id: '2', username: 'admin',       password: 'admin',       role: 'admin',       name: 'مدير',                        departmentId: null,    mobile: '', email: 'admin@gharab.com' },
+  { id: '3', username: 'supervisor',  password: 'supervisor',  role: 'supervisor',  name: 'مشرف',                        departmentId: null,    mobile: '', email: 'supervisor@gharab.com' },
+  { id: '4', username: 'employee',    password: 'employee',    role: 'employee',    name: 'موظف',                        departmentId: 'dept1', mobile: '', email: 'employee@gharab.com' },
 ];
 
 // الأدوار مع صلاحياتها — قابلة للتعديل من واجهة "الأدوار"

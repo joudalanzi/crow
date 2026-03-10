@@ -9,7 +9,7 @@ import styles from './AdminDashboard.module.css';
 // --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
 function getTabs(role, permissions = {}) {
   const has = (key) => Boolean(permissions[key]);
-  const tabs = [{ id: 'projects', label: 'المشاريع' }];
+  const tabs = [{ id: 'profile', label: 'الملف الشخصي' }, { id: 'projects', label: 'المشاريع' }];
   if (role !== 'employee') {
     tabs.push({ id: 'services', label: 'إدارة الفعاليات والخدمات' });
     tabs.push({ id: 'blog', label: 'إدارة المدونة' });
@@ -36,7 +36,7 @@ function inferBookingType(subject = '') {
 }
 
 export default function AdminDashboard() {
-  const { user, logout, role, canAssignTasks, canEditProductSelection, canManageUsers, canManageDepartments, canManageProducts, isSuperAdmin, hasPermission, refreshPermissions } = useAuth();
+  const { user, logout, role, canAssignTasks, canEditProductSelection, canManageUsers, canManageDepartments, canManageProducts, isSuperAdmin, hasPermission, refreshPermissions, updateProfile } = useAuth();
   const {
     services,
     setServices,
@@ -78,8 +78,12 @@ export default function AdminDashboard() {
   const [departmentForm, setDepartmentForm] = useState(null);
   const [productForm, setProductForm] = useState(null);
   const [userForm, setUserForm] = useState(null);
-  const [roleForm, setRoleForm] = useState(null); // { id, name }
-  const [permissionsPanel, setPermissionsPanel] = useState(null); // roleId being edited
+  const [roleForm, setRoleForm] = useState(null);
+  const [permissionsPanel, setPermissionsPanel] = useState(null);
+  const [profileForm, setProfileForm] = useState(null);
+  const [profileMsg, setProfileMsg] = useState('');
+  const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
+  const [pwMsg, setPwMsg] = useState('');
   const [privateComment, setPrivateComment] = useState('');
   const [taskDetailAcknowledged, setTaskDetailAcknowledged] = useState(false);
   const [requestForm, setRequestForm] = useState(null); // { type: 'missing_product'|'product_booked', productId: '' }
@@ -88,6 +92,17 @@ export default function AdminDashboard() {
   const galleryFileRef = useRef(null);
   const virtualEventFileRef = useRef(null);
   const productFileRef = useRef(null);
+
+  // تهيئة نموذج الملف الشخصي من بيانات الجلسة الحالية
+  useEffect(() => {
+    if (activeTab === 'profile' && user) {
+      setProfileForm({ name: user.name || '', mobile: user.mobile || '', email: user.email || '' });
+      setProfileMsg('');
+      setPwForm({ current: '', next: '', confirm: '' });
+      setPwMsg('');
+    }
+  }, [activeTab, user]);
+
   const [galleryEditIndex, setGalleryEditIndex] = useState(null);
   const [virtualEventForm, setVirtualEventForm] = useState(null);
 
@@ -110,7 +125,7 @@ export default function AdminDashboard() {
     role === 'employee'
       ? (user?.id ??
         (users || []).find(
-          (u) => u.role === 'employee' && String(u.username || '').toLowerCase() === String(user?.username || '').toLowerCase()
+          (u) => u.role === 'employee' && (String(u.email || '').toLowerCase() === String(user?.email || '').toLowerCase() || String(u.username || '').toLowerCase() === String(user?.username || '').toLowerCase())
         )?.id)
       : null;
 
@@ -536,16 +551,17 @@ export default function AdminDashboard() {
   };
 
   // Users (Admin only)
-  const addUser = () => setUserForm({ id: null, username: '', password: '', role: 'employee', name: '', departmentId: '' });
+  const addUser = () => setUserForm({ id: null, email: '', password: '', role: 'employee', name: '', departmentId: '', mobile: '' });
   const editUser = (u) => setUserForm({ ...u, password: '' });
   const cancelUserForm = () => setUserForm(null);
   const saveUser = () => {
-    if (!userForm?.username?.trim() || !userForm?.name?.trim()) return;
+    if (!userForm?.email?.trim() || !userForm?.name?.trim()) return;
     const payload = {
-      username: userForm.username.trim(),
+      email: userForm.email.trim(),
       password: userForm.password || (users.find((x) => x.id === userForm.id)?.password) || 'pass',
       role: userForm.role || 'employee',
       name: userForm.name.trim(),
+      mobile: userForm.mobile?.trim() || '',
       departmentId: userForm.role === 'employee' ? (userForm.departmentId || null) : null,
     };
     if (userForm.id) {
@@ -611,6 +627,30 @@ export default function AdminDashboard() {
   const roleName = (id) => (roles || []).find((r) => r.id === id)?.name || ROLE_LABELS[id] || id;
 
   const roleOptions = (roles || []).map((r) => r.id);
+
+  // ── الملف الشخصي ──────────────────────────────────────────────
+  const saveProfileInfo = () => {
+    if (!profileForm?.name?.trim()) { setProfileMsg('الاسم مطلوب'); return; }
+    const updatedFields = { name: profileForm.name.trim(), mobile: profileForm.mobile.trim(), email: profileForm.email.trim() };
+    // تحديث في قائمة المستخدمين
+    setUsers((prev) => prev.map((u) => u.id === user.id ? { ...u, ...updatedFields } : u));
+    // تحديث الجلسة الحالية
+    updateProfile(updatedFields);
+    setProfileMsg('✓ تم حفظ المعلومات بنجاح');
+    setTimeout(() => setProfileMsg(''), 3000);
+  };
+
+  const saveNewPassword = () => {
+    const currentUser = (users || []).find((u) => u.id === user.id);
+    if (!pwForm.current) { setPwMsg('أدخل كلمة المرور الحالية'); return; }
+    if (currentUser?.password !== pwForm.current) { setPwMsg('كلمة المرور الحالية غير صحيحة'); return; }
+    if (pwForm.next.length < 6) { setPwMsg('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل'); return; }
+    if (pwForm.next !== pwForm.confirm) { setPwMsg('كلمتا المرور الجديدة غير متطابقتين'); return; }
+    setUsers((prev) => prev.map((u) => u.id === user.id ? { ...u, password: pwForm.next } : u));
+    setPwForm({ current: '', next: '', confirm: '' });
+    setPwMsg('✓ تم تغيير كلمة المرور بنجاح');
+    setTimeout(() => setPwMsg(''), 3000);
+  };
 
   return (
     <div className={styles.layout} dir="rtl">
@@ -1509,7 +1549,7 @@ export default function AdminDashboard() {
                     <thead>
                       <tr>
                         <th>الاسم</th>
-                        <th>اسم الدخول</th>
+                        <th>البريد الإلكتروني</th>
                         <th>الدور</th>
                         <th>القسم</th>
                         <th>إجراءات</th>
@@ -1519,7 +1559,7 @@ export default function AdminDashboard() {
                       {(users || []).map((u) => (
                         <tr key={u.id}>
                           <td><strong>{u.name}</strong></td>
-                          <td>{u.username}</td>
+                          <td>{u.email || u.username || '—'}</td>
                           <td>{roleName(u.role)}</td>
                           <td>{u.departmentId ? deptName(u.departmentId) : '—'}</td>
                           <td>
@@ -1538,8 +1578,8 @@ export default function AdminDashboard() {
               <div className={styles.formCard}>
                 <h4>{userForm.id ? 'تعديل موظف' : 'إضافة موظف'}</h4>
                 <label className={styles.field}>
-                  <span>اسم المستخدم (لتسجيل الدخول)</span>
-                  <input type="text" value={userForm.username} onChange={(e) => setUserForm((f) => ({ ...f, username: e.target.value }))} placeholder="username" />
+                  <span>البريد الإلكتروني (لتسجيل الدخول)</span>
+                  <input type="email" value={userForm.email || ''} onChange={(e) => setUserForm((f) => ({ ...f, email: e.target.value }))} placeholder="example@email.com" dir="ltr" />
                 </label>
                 <label className={styles.field}>
                   <span>كلمة السر {userForm.id ? '(اتركها فارغة للإبقاء على الحالية)' : ''}</span>
@@ -1676,6 +1716,126 @@ export default function AdminDashboard() {
               );
             })()}
           </section>
+        )}
+
+        {/* ── الملف الشخصي ── */}
+        {activeTab === 'profile' && profileForm && (
+          <div className={styles.profilePage}>
+            {/* رأس الصفحة */}
+            <div className={styles.profileHeader}>
+              <div className={styles.profileAvatar}>
+                {(profileForm.name || user?.name || '؟').charAt(0)}
+              </div>
+              <div>
+                <div className={styles.profileHeaderName}>{user?.name}</div>
+                <div className={styles.profileHeaderRole}>{roleName(user?.role)}</div>
+              </div>
+            </div>
+
+            {/* بطاقة: المعلومات الشخصية */}
+            <div className={styles.profileCard}>
+              <h3 className={styles.profileCardTitle}>المعلومات الشخصية</h3>
+
+              <div className={styles.profileGrid}>
+                <div className={styles.profileField}>
+                  <label className={styles.profileLabel}>الاسم الكامل</label>
+                  <input
+                    className={styles.profileInput}
+                    value={profileForm.name}
+                    onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                    placeholder="أدخل اسمك الكامل"
+                  />
+                </div>
+
+                <div className={styles.profileField}>
+                  <label className={styles.profileLabel}>رقم الجوال</label>
+                  <input
+                    className={styles.profileInput}
+                    type="tel"
+                    value={profileForm.mobile}
+                    onChange={(e) => setProfileForm({ ...profileForm, mobile: e.target.value })}
+                    placeholder="05xxxxxxxx"
+                    dir="ltr"
+                  />
+                </div>
+
+                <div className={styles.profileField}>
+                  <label className={styles.profileLabel}>البريد الإلكتروني</label>
+                  <input
+                    className={styles.profileInput}
+                    type="email"
+                    value={profileForm.email}
+                    onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                    placeholder="example@email.com"
+                    dir="ltr"
+                  />
+                </div>
+              </div>
+
+              {profileMsg && (
+                <p className={profileMsg.startsWith('✓') ? styles.profileSuccess : styles.profileError}>
+                  {profileMsg}
+                </p>
+              )}
+
+              <div className={styles.profileActions}>
+                <button className={styles.primaryBtn} onClick={saveProfileInfo}>حفظ المعلومات</button>
+              </div>
+            </div>
+
+            {/* بطاقة: تغيير كلمة المرور */}
+            <div className={styles.profileCard}>
+              <h3 className={styles.profileCardTitle}>تغيير كلمة المرور</h3>
+
+              <div className={styles.profilePasswordFields}>
+                <div className={styles.profileField}>
+                  <label className={styles.profileLabel}>كلمة المرور الحالية</label>
+                  <input
+                    className={styles.profileInput}
+                    type="password"
+                    value={pwForm.current}
+                    onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })}
+                    placeholder="••••••••"
+                    dir="ltr"
+                  />
+                </div>
+
+                <div className={styles.profileField}>
+                  <label className={styles.profileLabel}>كلمة المرور الجديدة</label>
+                  <input
+                    className={styles.profileInput}
+                    type="password"
+                    value={pwForm.next}
+                    onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })}
+                    placeholder="6 أحرف على الأقل"
+                    dir="ltr"
+                  />
+                </div>
+
+                <div className={styles.profileField}>
+                  <label className={styles.profileLabel}>تأكيد كلمة المرور الجديدة</label>
+                  <input
+                    className={styles.profileInput}
+                    type="password"
+                    value={pwForm.confirm}
+                    onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })}
+                    placeholder="أعد كتابة كلمة المرور"
+                    dir="ltr"
+                  />
+                </div>
+              </div>
+
+              {pwMsg && (
+                <p className={pwMsg.startsWith('✓') ? styles.profileSuccess : styles.profileError}>
+                  {pwMsg}
+                </p>
+              )}
+
+              <div className={styles.profileActions}>
+                <button className={styles.primaryBtn} onClick={saveNewPassword}>تغيير كلمة المرور</button>
+              </div>
+            </div>
+          </div>
         )}
       </main>
     </div>

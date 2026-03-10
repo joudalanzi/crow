@@ -159,6 +159,202 @@
   object-fit: contain;
 }
 
+/* ══════════════════════════════════════
+   نسيت كلمة السر
+══════════════════════════════════════ */
+
+/* رابط "هل نسيت كلمة السر؟" */
+.forgotLink {
+  background: none;
+  border: none;
+  color: var(--primary, #2563eb);
+  font-family: var(--font);
+  font-size: 0.9rem;
+  cursor: pointer;
+  text-align: center;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  opacity: 0.85;
+  transition: opacity 0.15s;
+}
+.forgotLink:hover { opacity: 1; }
+
+/* زر الرجوع */
+.backBtn {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-family: var(--font);
+  font-size: 0.88rem;
+  cursor: pointer;
+  padding: 0;
+  margin-bottom: 0.5rem;
+  text-align: right;
+  transition: color 0.15s;
+}
+.backBtn:hover { color: var(--text-primary); }
+
+/* وصف الخطوة */
+.stepDesc {
+  font-size: 0.93rem;
+  color: var(--text-secondary);
+  margin: -0.75rem 0 1rem;
+  line-height: 1.6;
+}
+
+/* تلميح الرمز التجريبي */
+.demoCodeHint {
+  background: #fef9c3;
+  border: 1px solid #fde047;
+  border-radius: 8px;
+  padding: 0.55rem 0.9rem;
+  font-size: 0.88rem;
+  color: #713f12;
+  margin-bottom: 0.75rem;
+}
+
+/* خانات الرمز الأربع */
+.codeInputs {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+  margin: 0.25rem 0;
+  direction: ltr;
+}
+
+.codeBox {
+  width: 56px;
+  height: 64px;
+  text-align: center;
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-family: var(--font);
+  border: 2px solid var(--border-light);
+  border-radius: 10px;
+  background: var(--bg-card, #f8f8f8);
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+.codeBox:focus {
+  border-color: var(--primary, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37,99,235,0.12);
+  background: #fff;
+}
+
+/* زر إعادة الإرسال */
+.resendBtn {
+  background: none;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+  font-family: var(--font);
+  font-size: 0.9rem;
+  color: var(--primary, #2563eb);
+  padding: 0.6rem 1rem;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.resendBtn:hover:not(:disabled) { background: var(--bg-card); }
+.resendDisabled {
+  color: var(--text-secondary);
+  cursor: not-allowed;
+  border-color: transparent;
+}
+
+/* حقل كلمة السر مع زر العين */
+.pwWrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.pwWrapper .input { padding-left: 2.5rem; }
+.eyeBtn {
+  position: absolute;
+  left: 0.75rem;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0;
+  opacity: 0.65;
+  transition: opacity 0.15s;
+}
+.eyeBtn:hover { opacity: 1; }
+
+/* قائمة متطلبات كلمة السر */
+.pwRules {
+  list-style: none;
+  padding: 0.75rem 0.9rem;
+  margin: 0;
+  background: var(--bg-card, #f8f8f8);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.pwRules li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+  transition: color 0.2s;
+}
+
+.ruleOk   { color: #15803d; }
+.rulePending { color: var(--text-secondary); }
+
+.ruleIcon {
+  font-size: 0.8rem;
+  font-weight: 700;
+  width: 16px;
+  text-align: center;
+}
+
+/* حقل به خطأ تطابق */
+.inputError {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 3px rgba(239,68,68,0.12) !important;
+}
+
+/* شاشة النجاح */
+.successBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.75rem;
+  padding: 1.5rem 0;
+}
+
+.successIcon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #dcfce7;
+  color: #15803d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.8rem;
+  font-weight: 700;
+}
+
+.successTitle {
+  font-size: 1.4rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.successDesc {
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+  margin: 0;
+}
+
 @media (max-width: 768px) {
   .card {
     grid-template-columns: 1fr;

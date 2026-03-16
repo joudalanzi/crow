@@ -375,7 +375,11 @@ export function AppDataProvider({ children }) {
         if (Array.isArray(dList)) setData((d) => ({ ...d, departments: dList.map(mapApiDepartment) }));
       } catch (_) {}
     }
-    if (role === 'super_admin' || hasPermission('users.view')) {
+    // جلب قائمة الموظفين من /admin/employees
+    // - السوبر أدمن دائماً مسموح له.
+    // - للأدوار الأخرى لا نستدعي الـ API إلا إذا كان عنده users.view فعلياً.
+    // هذا يمنع إرسال طلبات تؤدي إلى 403 عندما تُلغى الصلاحية من لوحة الأدوار.
+    if (role === 'super_admin' || (role !== 'supervisor' && hasPermission('users.view'))) {
       try {
         const empsRes = await adminApi.employees();
         const eList = empsRes?.data || (Array.isArray(empsRes) ? empsRes : []);

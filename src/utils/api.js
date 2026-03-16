@@ -41,7 +41,19 @@ async function request(method, path, body) {
   }
 
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw { status: res.status, data: json };
+  // 403 = مسموح بالدخول لكن بدون صلاحية كافية (مثلاً مشرف لا يملك إذن عرض موظفين أو أدوار)
+  // لكي لا يظهر خطأ مزعج في الكونسول لكل دور لا يملك صلاحية، نعالج 403 في طلبات GET
+  // بإرجاع نتيجة فارغة بدلاً من رمي استثناء، مع الإبقاء على السلوك الافتراضي لبقية الحالات.
+  if (!res.ok) {
+    if (res.status === 403 && method === 'GET') {
+      // توحيد الشكل: إن وُجدت data نرجعها كما هي، وإلا نرجع كائن فيه data:[]
+      if (json && (Array.isArray(json) || json.data !== undefined)) {
+        return json;
+      }
+      return { data: [] };
+    }
+    throw { status: res.status, data: json };
+  }
   return json;
 }
 

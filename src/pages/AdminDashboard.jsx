@@ -17,8 +17,10 @@ function getTabs(role, permissions = {}) {
   if (has('departments.view')) tabs.push({ id: 'departments', label: 'الأقسام' });
   if (has('products.view'))    tabs.push({ id: 'products',    label: 'المنتجات' });
   if (has('users.view'))       tabs.push({ id: 'employees',   label: 'الموظفين' });
-  // تبويب الأدوار يعتمد على الصلاحية فقط
-  if (has('permissions.edit')) tabs.push({ id: 'roles',       label: 'الأدوار' });
+  // تبويب الأدوار متاح فقط للسوبر أدمن الحقيقي
+  if (role === 'super_admin' && has('permissions.edit')) {
+    tabs.push({ id: 'roles', label: 'الأدوار' });
+  }
   return tabs;
 }
 
@@ -185,7 +187,9 @@ export default function AdminDashboard() {
   // عند فتح تبويب الأدوار: جلب أحدث الأدوار من الـ API (لمن عنده permissions.edit)
   useEffect(() => {
     if (activeTab !== 'roles') return;
-    if (!hasPermission('permissions.edit')) return;
+    // طلب /super-admin/roles مسموح فعلياً فقط للسوبر أدمن في الباكند (Middleware IsSuperAdmin)
+    // لذلك حتى لو فعلنا صلاحية permissions.edit لأدوار أخرى، لا نستدعي هذا الـ API إلا إذا كان المستخدم سوبر أدمن.
+    if (!(role === 'super_admin') || !hasPermission('permissions.edit')) return;
     adminApi.roles()
       .then((res) => {
         const list = res?.data ?? (Array.isArray(res) ? res : []);
@@ -1041,8 +1045,12 @@ export default function AdminDashboard() {
   };
 
   // Users (Admin only)
-  const addUser = () => setUserForm({ id: null, email: '', password: '', role: 'employee', name: '', departmentId: '', mobile: '' });
-  const editUser = (u) => setUserForm({ ...u, password: '' });
+  const employeeRoleId = (roles || []).find((r) => String(r.name) === 'employee')?.id;
+  const addUser = () => setUserForm({ id: null, email: '', password: '', role: employeeRoleId ?? '', name: '', departmentId: '', mobile: '' });
+  const editUser = (u) => {
+    const roleId = (roles || []).find((r) => String(r.name) === String(u.role) || String(r.id) === String(u.role))?.id ?? u.role;
+    setUserForm({ ...u, password: '', role: roleId, departmentId: u.departmentId ?? '' });
+  };
   const cancelUserForm = () => setUserForm(null);
   const saveUser = async () => {
     if (!userForm?.email?.trim() || !userForm?.name?.trim()) return;
@@ -1054,8 +1062,14 @@ export default function AdminDashboard() {
     if (userForm.password && userForm.password.trim().length > 0 && userForm.password.trim().length < 6) {
       alert('كلمة المرور يجب أن تكون 6 أحرف على الأقل'); return;
     }
-    const deptId = userForm.role === 'employee' ? (userForm.departmentId || null) : null;
-    const frontPayload = { email: userForm.email.trim(), role: userForm.role || 'employee', name: userForm.name.trim(), mobile: userForm.mobile?.trim() || '', departmentId: deptId };
+    const emailTrim = userForm.email.trim().toLowerCase();
+    const existingByEmail = (users || []).find((u) => String(u.email || '').toLowerCase() === emailTrim);
+    if (existingByEmail && existingByEmail.id !== userForm.id) {
+      alert(`البريد مسجّل بالفعل لـ "${existingByEmail.name || 'موظف آخر'}". اختر بريداً مختلفاً أو عدّل ذلك الموظف من القائمة.`);
+      return;
+    }
+    const deptId = userForm.departmentId ? String(userForm.departmentId).trim() || null : null;
+    const frontPayload = { email: userForm.email.trim(), role: userForm.role ?? employeeRoleId ?? 'employee', name: userForm.name.trim(), mobile: userForm.mobile?.trim() || '', departmentId: deptId };
     const apiPayload = { name: userForm.name.trim(), email: userForm.email.trim(), phone: userForm.mobile?.trim() || '', is_admin: false, department_id: deptId ? Number(deptId) : null };
     if (userForm.id) {
       // تحديث مستخدم موجود
@@ -1070,7 +1084,11 @@ export default function AdminDashboard() {
         }
       } catch (err) {
         const msg = err?.data?.errors?.email?.[0] || err?.data?.message || '';
-        if (msg) { alert('خطأ: ' + msg); return; }
+        if (msg) {
+          const isTaken = /already been taken|مسجّل|مأخوذ|منوخذ/i.test(msg);
+          alert(isTaken ? 'هذا البريد مسجّل بالفعل لموظف آخر. تحقق من قائمة الموظفين.' : 'خطأ: ' + msg);
+          return;
+        }
       }
     } else {
       // إنشاء مستخدم جديد
@@ -1086,7 +1104,11 @@ export default function AdminDashboard() {
         const errors = err?.data?.errors || {};
         const emailErr = errors.email?.[0];
         const passErr = errors.password?.[0];
-        if (emailErr) { alert('البريد الإلكتروني: ' + emailErr); return; }
+        if (emailErr) {
+          const isTaken = /already been taken|مسجّل|مأخوذ|منوخذ/i.test(emailErr);
+          alert(isTaken ? 'هذا البريد مسجّل بالفعل لموظف آخر. تحقق من قائمة الموظفين (قد يكون الاسم مختلفاً).' : 'البريد الإلكتروني: ' + emailErr);
+          return;
+        }
         if (passErr) { alert('كلمة المرور: ' + passErr); return; }
         const msg = err?.data?.message || 'حدث خطأ أثناء الحفظ';
         alert(msg); return;
@@ -1494,7 +1516,12 @@ export default function AdminDashboard() {
                               const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
                               const q = (taskEmployeeSearch || '').trim().toLowerCase();
                               const visible = (users || [])
-                                .filter((u) => u.role === 'employee')
+                                .filter((u) => {
+                                  const hasDept = u.departmentId != null && String(u.departmentId).trim() !== '';
+                                  if (!hasDept) return false;
+                                  if (!deptSelected) return true;
+                                  return taskForm.departmentIds.includes(String(u.departmentId || ''));
+                                })
                                 .filter((u) => {
                                   if (!q) return true;
                                   return (
@@ -1502,7 +1529,6 @@ export default function AdminDashboard() {
                                     (u.email && String(u.email).toLowerCase().includes(q))
                                   );
                                 })
-                                .filter((u) => !deptSelected || taskForm.departmentIds.includes(String(u.departmentId || '')))
                                 .map((u) => String(u.id));
                               setTaskForm((f) => {
                                 const prev = Array.isArray(f.assignedEmployeeIds) ? f.assignedEmployeeIds : [];
@@ -1537,9 +1563,16 @@ export default function AdminDashboard() {
                             boxSizing: 'border-box',
                           }}
                         />
-                        <div style={{ maxHeight: 150, overflowY: 'auto' }}>
+                        <div
+                          style={{
+                            maxHeight: 220,
+                            overflowY: 'auto',
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(4, 1fr)',
+                            gap: '0.5rem',
+                          }}
+                        >
                           {(users || [])
-                            .filter((u) => u.role === 'employee')
                             .filter((u) => {
                               if (!taskEmployeeSearch?.trim()) return true;
                               const q = taskEmployeeSearch.trim().toLowerCase();
@@ -1548,12 +1581,32 @@ export default function AdminDashboard() {
                                 (u.email && String(u.email).toLowerCase().includes(q))
                               );
                             })
+                            .filter((u) => {
+                              const hasDept = u.departmentId != null && String(u.departmentId).trim() !== '';
+                              if (!hasDept) return false;
+                              const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
+                              if (!deptSelected) return true;
+                              return taskForm.departmentIds.includes(String(u.departmentId || ''));
+                            })
                             .map((u) => {
                               const isSelected = Array.isArray(taskForm.assignedEmployeeIds) && taskForm.assignedEmployeeIds.includes(String(u.id));
                               const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
                               const inDept = deptSelected && taskForm.departmentIds.includes(String(u.departmentId || ''));
                               return (
-                                <label key={u.id} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.2rem 0', opacity: !deptSelected || inDept ? 1 : 0.55 }}>
+                                <label
+                                  key={u.id}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '0.35rem',
+                                    padding: '0.35rem 0.5rem',
+                                    opacity: !deptSelected || inDept ? 1 : 0.55,
+                                    borderRadius: 6,
+                                    border: '1px solid var(--border-light, #e2e8f0)',
+                                    cursor: 'pointer',
+                                    minWidth: 0,
+                                  }}
+                                >
                                   <input
                                     type="checkbox"
                                     checked={isSelected}
@@ -1567,7 +1620,12 @@ export default function AdminDashboard() {
                                       });
                                     }}
                                   />
-                                  <span>{u.name || u.email || `موظف #${u.id}`}</span>
+                                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={u.name || u.email}>
+                                    {u.name || u.email || `#${u.id}`}
+                                  </span>
+                                  <span style={{ fontSize: '0.7rem', color: 'var(--text-light, #64748b)', flexShrink: 0 }}>
+                                    ({roleName(u.role) || '—'})
+                                  </span>
                                 </label>
                               );
                             })}
@@ -2596,7 +2654,7 @@ export default function AdminDashboard() {
                   <span>الدور</span>
                   <select
                     className={styles.select}
-                    value={userForm.role || 'employee'}
+                    value={userForm.role ?? employeeRoleId ?? ''}
                     onChange={(e) => setUserForm((f) => ({ ...f, role: e.target.value }))}
                   >
                     {(roles || []).map((r) => (
@@ -2631,7 +2689,6 @@ export default function AdminDashboard() {
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>الأدوار</h3>
             <p className={styles.sectionHint}>أضف أدواراً جديدة وحدد صلاحيات كل دور. التغييرات تُحفظ فوراً.</p>
-            {rolePermissionsMsg && <p className={styles.successMsg}>{rolePermissionsMsg}</p>}
 
             {/* قائمة الأدوار */}
             {!roleForm ? (
@@ -2685,8 +2742,9 @@ export default function AdminDashboard() {
                 <div className={styles.permissionsPanel}>
                   <h4 className={styles.permissionsPanelTitle}>صلاحيات دور: {editedRole.display_name_ar || editedRole.description || editedRole.name}</h4>
                   {/^\d+$/.test(String(editedRole.id)) && (
-                    <div className={styles.formActions} style={{ marginBottom: '0.75rem' }}>
+                    <div className={styles.formActions} style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                       <button type="button" className={styles.submitBtn} onClick={() => saveRolePermissions(editedRole.id)}>حفظ الصلاحيات</button>
+                      {rolePermissionsMsg && <span className={styles.successMsg} style={{ margin: 0 }}>{rolePermissionsMsg}</span>}
                     </div>
                   )}
                   {PERMISSION_GROUPS.map((group) => {

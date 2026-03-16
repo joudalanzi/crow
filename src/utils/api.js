@@ -1,0 +1,264 @@
+const BASE = '/api';
+
+function getAuth() {
+  try {
+    const raw = localStorage.getItem('ghuraab_token');
+    if (!raw) return {};
+    const { token, guard } = JSON.parse(raw);
+    return {
+      Authorization: `Bearer ${token}`,
+      'X-Guard': guard || 'super_admin',
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function request(method, path, body) {
+  const auth = getAuth();
+
+  // إذا كان المسار يتطلب توكن ولا يوجد توكن → لا ترسل الطلب
+  if ((path.startsWith('/admin') || path.startsWith('/super-admin') || path.startsWith('/supervisor')) && !auth.Authorization) {
+    throw { status: 401, data: { message: 'لا يوجد توكن' } };
+  }
+
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json', ...auth };
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  // إذا انتهت صلاحية التوكن (401 فقط) → امسح وأعد للدخول
+  // 403 = مسموح بالدخول لكن بدون صلاحية كافية (مشرف/موظف) → لا تمسح التوكن
+  if (res.status === 401 && (path.startsWith('/admin') || path.startsWith('/super-admin') || path.startsWith('/supervisor'))) {
+    localStorage.removeItem('ghuraab_token');
+    localStorage.removeItem('ghuraab_admin');
+    if (typeof window !== 'undefined' && !window.location.pathname.includes('/admin/login')) {
+      window.location.href = '/admin/login';
+    }
+    throw { status: 401, data: {} };
+  }
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw { status: res.status, data: json };
+  return json;
+}
+
+async function requestForm(method, path, formData) {
+  const auth = getAuth();
+
+  if (path.startsWith('/admin') && !auth.Authorization) {
+    throw { status: 401, data: { message: 'لا يوجد توكن' } };
+  }
+
+  const headers = { Accept: 'application/json', ...auth };
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers,
+    body: formData,
+  });
+
+  if (res.status === 401 && (path.startsWith('/admin') || path.startsWith('/super-admin') || path.startsWith('/supervisor'))) {
+    localStorage.removeItem('ghuraab_token');
+    localStorage.removeItem('ghuraab_admin');
+    if (typeof window !== 'undefined' && !window.location.pathname.includes('/admin/login')) {
+      window.location.href = '/admin/login';
+    }
+    throw { status: 401, data: {} };
+  }
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw { status: res.status, data: json };
+  return json;
+}
+
+const get  = (path)        => request('GET',    path);
+const post = (path, body)  => request('POST',   path, body);
+const put  = (path, body)  => request('PUT',    path, body);
+const del  = (path)        => request('DELETE', path);
+const postForm = (path, formData) => requestForm('POST', path, formData);
+
+// ─── Auth ────────────────────────────────────────────────
+export const authApi = {
+  login:  (email, password) => post('/auth/unified-login', { email, password }),
+  logout: ()                => post('/auth/unified-logout'),
+};
+
+// ─── Public ──────────────────────────────────────────────
+export const publicApi = {
+  home:     ()     => get('/home'),
+  services: ()     => get('/services'),
+  galleryImages: () => get('/gallery-images'),
+  serviceEventImages: () => get('/service-event-images'),
+  blog:     (page) => get(`/blog?per_page=6&page=${page || 1}`),
+  blogPost: (id)   => get(`/blog/${id}`),
+  events:   ()     => get('/events'),
+  about:    ()     => get('/about'),
+  contact:  (data) => post('/contact', data),
+  booking:  (data) => post('/bookings', data),
+};
+
+// ─── Admin ───────────────────────────────────────────────
+export const adminApi = {
+  // Stats
+  stats: () => get('/admin/stats'),
+
+  // Bookings
+  bookings:       (page)     => get(`/admin/bookings?per_page=20&page=${page || 1}`),
+  createBooking:  (data)     => post('/admin/bookings', data),
+  updateBooking:  (id, data) => put(`/admin/bookings/${id}`, data),
+  deleteBooking:  (id)       => del(`/admin/bookings/${id}`),
+
+  // Events
+  events:         (page)     => get(`/admin/events?per_page=20&page=${page || 1}`),
+  createEvent:    (data)     => post('/admin/events', data),
+  updateEvent:    (id, data) => put(`/admin/events/${id}`, data),
+  deleteEvent:    (id)       => del(`/admin/events/${id}`),
+
+  // Blog
+  createBlog:     (data)     => post('/admin/blog', data),
+  updateBlog:     (id, data) => put(`/admin/blog/${id}`, data),
+  deleteBlog:     (id)       => del(`/admin/blog/${id}`),
+
+  // Services
+  createService:  (data)     => post('/admin/services', data),
+  updateService:  (id, data) => put(`/admin/services/${id}`, data),
+  deleteService:  (id)       => del(`/admin/services/${id}`),
+
+  // Services media (Gallery + Service events images)
+  galleryImages: () => get('/admin/gallery-images'),
+  createGalleryImage: (imageDataOrFile, title) => {
+    if (typeof imageDataOrFile === 'string') {
+      return post('/admin/gallery-images', { image_data: imageDataOrFile, title: title || '' });
+    }
+    const fd = new FormData();
+    fd.append('image', imageDataOrFile);
+    if (title) fd.append('title', title);
+    return postForm('/admin/gallery-images', fd);
+  },
+  updateGalleryImage: (id, imageDataOrFile, title, order) => {
+    if (typeof imageDataOrFile === 'string') {
+      return post(`/admin/gallery-images/${id}`, { image_data: imageDataOrFile, title: title ?? '', order });
+    }
+    const fd = new FormData();
+    if (imageDataOrFile) fd.append('image', imageDataOrFile);
+    if (title !== undefined) fd.append('title', title ?? '');
+    if (order !== undefined && order !== null) fd.append('order', String(order));
+    return postForm(`/admin/gallery-images/${id}`, fd);
+  },
+  deleteGalleryImage: (id) => del(`/admin/gallery-images/${id}`),
+
+  serviceEventImages: (serviceId) => get(`/admin/service-event-images${serviceId ? `?service_id=${serviceId}` : ''}`),
+  createServiceEventImage: (serviceId, imageDataOrFile, title) => {
+    if (typeof imageDataOrFile === 'string') {
+      return post('/admin/service-event-images', { service_id: serviceId, image_data: imageDataOrFile, title: title || '' });
+    }
+    const fd = new FormData();
+    fd.append('service_id', String(serviceId));
+    fd.append('image', imageDataOrFile);
+    if (title) fd.append('title', title);
+    return postForm('/admin/service-event-images', fd);
+  },
+  updateServiceEventImage: (id, imageDataOrFile, title, order) => {
+    if (typeof imageDataOrFile === 'string') {
+      return post(`/admin/service-event-images/${id}`, { image_data: imageDataOrFile, title: title ?? '', order });
+    }
+    const fd = new FormData();
+    if (imageDataOrFile) fd.append('image', imageDataOrFile);
+    if (title !== undefined) fd.append('title', title ?? '');
+    if (order !== undefined && order !== null) fd.append('order', String(order));
+    return postForm(`/admin/service-event-images/${id}`, fd);
+  },
+  deleteServiceEventImage: (id) => del(`/admin/service-event-images/${id}`),
+
+  // Departments
+  departments:        ()         => get('/admin/departments'),
+  createDepartment:   (data)     => post('/admin/departments', data),
+  updateDepartment:   (id, data) => put(`/admin/departments/${id}`, data),
+  deleteDepartment:   (id)       => del(`/admin/departments/${id}`),
+
+  // Employees
+  employees:       (page)     => get(`/admin/employees?per_page=50&page=${page || 1}`),
+  createEmployee:  (data)     => post('/admin/employees', data),
+  updateEmployee:  (id, data) => put(`/admin/employees/${id}`, data),
+  deleteEmployee:  (id)       => del(`/admin/employees/${id}`),
+
+  // Products
+  products:        ()         => get('/admin/products'),
+  createProduct:   (data)     => post('/admin/products', data),
+  updateProduct:   (id, data) => put(`/admin/products/${id}`, data),
+  deleteProduct:   (id)       => del(`/admin/products/${id}`),
+
+  // Projects / Tasks / Comments
+  projects:        ()         => get('/admin/projects'),
+  createProject:   (data)     => post('/admin/projects', data),
+  updateProject:   (id, data) => put(`/admin/projects/${id}`, data),
+  deleteProject:   (id)       => del(`/admin/projects/${id}`),
+
+  tasks:           (perPage)  => get(`/admin/tasks?per_page=${perPage || 100}&page=1`),
+  createTask:      (data)     => post('/admin/tasks', data),
+  updateTask:      (id, data) => put(`/admin/tasks/${id}`, data),
+  deleteTask:      (id)       => del(`/admin/tasks/${id}`),
+
+  comments:        (perPage)  => get(`/admin/comments?per_page=${perPage || 100}&page=1`),
+  createComment:   (data)     => post('/admin/comments', data),
+  deleteComment:   (id)       => del(`/admin/comments/${id}`),
+
+  // طلبات الدعم (أدمن)
+  supportRequests: (perPage) => get(`/admin/support-requests?per_page=${perPage || 200}&page=1`),
+  updateSupportRequest: (id, data) => put(`/admin/support-requests/${id}`, data),
+
+  // حجوزات المنتجات (للمهام/الفعاليات)
+  productBookings: (params = {}) => {
+    const p = new URLSearchParams();
+    if (params.perPage) p.set('per_page', params.perPage);
+    if (params.taskId != null) p.set('task_id', params.taskId);
+    const q = p.toString();
+    return get(`/admin/product-bookings${q ? `?${q}` : ''}`);
+  },
+  // حجز منتج لمهمة
+  bookTaskProduct: (taskId, data) => post(`/admin/tasks/${taskId}/product-bookings`, data),
+  // إلغاء/حذف حجز منتج
+  deleteProductBooking: (id) => del(`/admin/product-bookings/${id}`),
+  // إنشاء طلب دعم من الأدمن (نيابة عن موظف)
+  createSupportRequest: (data) => post('/admin/support-requests', data),
+
+  // الأدوار (مدير عام فقط — Super Admin)
+  roles:           ()         => get('/super-admin/roles'),
+  createRole:      (data)     => post('/super-admin/roles', data),
+  updateRole:      (id, data) => put(`/super-admin/roles/${id}`, data),
+  deleteRole:      (id)       => del(`/super-admin/roles/${id}`),
+  // تحديث دور مستخدم (نرسل role_id العددي)
+  updateUserRole:  (id, roleId) => put(`/super-admin/users/${id}/role`, { role: Number(roleId) }),
+};
+
+// ─── Employee (employess guard) ──────────────────────────
+export const employeeApi = {
+  createSupportRequest: (data) => post('/employee/support-requests', data),
+};
+
+// ─── Supervisor ─────────────────────────────────────────
+export const supervisorApi = {
+  supportRequests: (perPage) => get(`/supervisor/support-requests?per_page=${perPage || 200}&page=1`),
+  updateSupportRequest: (id, data) => put(`/supervisor/support-requests/${id}`, data),
+  directoryDepartments: () => get('/supervisor/directory/departments'),
+  directoryEmployees: (departmentId) => get(`/supervisor/directory/employees${departmentId ? `?department_id=${departmentId}` : ''}`),
+};
+
+export function saveToken(token, guard) {
+  localStorage.setItem('ghuraab_token', JSON.stringify({ token, guard }));
+}
+
+export function clearToken() {
+  localStorage.removeItem('ghuraab_token');
+}
+
+export function getToken() {
+  try {
+    const raw = localStorage.getItem('ghuraab_token');
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { loadDataFromStorage, saveDataToStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
+import { authApi, saveToken, clearToken, getToken } from '../utils/api';
 
 const STORAGE_KEY = 'ghuraab_admin';
 
@@ -51,9 +52,14 @@ async function getUsersAndRolesFromStorage() {
 }
 
 function resolvePermissions(roleId, roles) {
-  const roleObj = roles.find((r) => r.id === roleId);
-  if (roleObj?.permissions) return roleObj.permissions;
-  return DEFAULT_ROLE_PERMISSIONS[roleId] || {};
+  // نحاول نطابق الدور إما بالـ id أو بالـ name (لدعم الأدوار المخصّصة مثل "مدربين التسويق")
+  const roleObj = roles.find((r) => r.id === roleId || r.name === roleId);
+  // Merge defaults (إن وُجدت) مع صلاحيات الدور المخزّنة
+  const base = DEFAULT_ROLE_PERMISSIONS[roleId] || {};
+  const perms = { ...base, ...(roleObj?.permissions || {}) };
+  // Normalize: ONLY boolean true counts as granted.
+  // This prevents cases like "false" (string) being treated as truthy.
+  return Object.fromEntries(Object.keys(perms).map((k) => [k, perms[k] === true]));
 }
 
 export function AuthProvider({ children }) {
@@ -66,8 +72,31 @@ export function AuthProvider({ children }) {
   }, []);
 
   const login = async (email, password) => {
+    // أولاً: حاول عبر الـ API الحقيقي
+    try {
+      const res = await authApi.login(email, password);
+      const { roles } = await getUsersAndRolesFromStorage();
+      const permissions = resolvePermissions(res.role, roles);
+      const fullUser = {
+        id: String(res.user.id),
+        name: res.user.name,
+        email: res.user.email,
+        phone: res.user.phone || '',
+        role: res.role,
+        guard: res.guard,
+        permissions,
+      };
+      saveToken(res.access_token, res.guard);
+      setUser(fullUser);
+      setStoredUser(fullUser);
+      return true;
+    } catch (apiErr) {
+      // Fallback: بيانات محلية (للتطوير فقط)
+      if (apiErr?.status && apiErr.status !== 0) return false;
+    }
+
+    // Fallback للبيانات المحلية عند انقطاع الشبكة
     const { users, roles } = await getUsersAndRolesFromStorage();
-    // المطابقة بالبريد الإلكتروني أولاً، ثم fallback لاسم المستخدم للحسابات القديمة
     let u = users.find(
       (x) => x.password === password &&
         (String(x.email || '').toLowerCase() === String(email).toLowerCase() ||
@@ -89,7 +118,9 @@ export function AuthProvider({ children }) {
     return true;
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try { await authApi.logout(); } catch (_) {}
+    clearToken();
     setUser(null);
     setStoredUser(null);
   };
@@ -133,8 +164,8 @@ export function AuthProvider({ children }) {
   const hasPermission = (key) => {
     if (!user) return false;
     // إذا الجلسة المخزّنة قديمة وما فيها permissions، نستخدم الافتراضي للدور
-    if (!user.permissions) return Boolean(DEFAULT_ROLE_PERMISSIONS[user.role]?.[key]);
-    return Boolean(user.permissions[key]);
+    if (!user.permissions) return DEFAULT_ROLE_PERMISSIONS[user.role]?.[key] === true;
+    return user.permissions[key] === true;
   };
 
   // Derived booleans للتوافق مع الكود الحالي — تعتمد الآن على hasPermission

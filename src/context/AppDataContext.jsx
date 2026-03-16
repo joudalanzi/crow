@@ -1,13 +1,119 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { loadDataFromStorage, saveDataToStorage, loadDataFromLocalStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
+import { publicApi, adminApi, supervisorApi, getToken } from '../utils/api';
+import { useAuth } from './AuthContext';
+
+// ─── دوال تحويل بيانات API → فرونت إند ──────────────────────────────
+function mapApiService(s) {
+  return { id: s.id, title: s.title || s.name || '', desc: s.description || '', customImage: s.image || '', hasGallery: false, youtube: s.youtube && typeof s.youtube === 'string' ? s.youtube : '' };
+}
+function mapApiBlog(p) {
+  return { id: p.id, title: p.title || '', category: p.category || '', date: p.published_at ? String(new Date(p.published_at).getFullYear()) : '', image: p.image || '', snippet: p.excerpt || p.snippet || '', content: p.content || '', slug: p.slug || '' };
+}
+// تحويل أي تاريخ من API إلى yyyy-MM-dd فقط (مطلوب لـ input type="date")
+function toDateOnly(val) {
+  if (!val) return '';
+  const s = String(val);
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString().slice(0, 10);
+}
+function mapApiBooking(b) {
+  const from = toDateOnly(b.preferred_date || b.dateFrom || '');
+  const to = toDateOnly(b.dateTo || b.preferred_date || '');
+  const dateStr = b.date || (from ? (from === to ? from : `${from} إلى ${to}`) : '');
+  return { id: String(b.id), name: b.name || '', email: b.email || '', mobile: b.phone || '', subject: b.event_type || b.subject || '', date: dateStr, dateFrom: from, dateTo: to, time: b.time || '', status: b.status || 'pending', message: b.message || '' };
+}
+function mapApiDepartment(d) {
+  return { id: String(d.id), name: d.name || '' };
+}
+function mapApiEmployee(e) {
+  const role =
+    (e.role && typeof e.role === 'string' ? e.role : null) ||
+    (e.is_admin ? 'admin' : 'employee');
+  return {
+    id: String(e.id),
+    name: e.name || '',
+    email: e.email || '',
+    mobile: e.phone || '',
+    role,
+    password: '',
+    departmentId: e.department_id ? String(e.department_id) : null,
+    username: e.email,
+  };
+}
+function mapApiProduct(p) {
+  const raw = p.image || '';
+  const img =
+    typeof raw === 'string' && raw
+      ? (raw.startsWith('data:') || raw.startsWith('http') || raw.startsWith('/storage/') ? raw : `/storage/${raw.replace(/^\/+/, '')}`)
+      : '';
+  return { id: String(p.id), name: p.name || '', description: p.description || '', image: img, departmentId: p.department_id ? String(p.department_id) : null, usageCap: {} };
+}
+function mapApiTask(t) {
+  return {
+    id: String(t.id),
+    name: t.name || '',
+    description: t.description || '',
+    bookingId: t.booking_id != null ? String(t.booking_id) : (t.project_id != null ? String(t.project_id) : null),
+    departmentId: null,
+    assignedEmployeeId: t.employee_id != null ? String(t.employee_id) : null,
+    startDate: toDateOnly(t.start_date) || '',
+    endDate: toDateOnly(t.end_date) || '',
+    time: t.time || '',
+    status: t.status || 'pending',
+    createdAt: t.created_at,
+    updatedAt: t.updated_at,
+  };
+}
+function mapApiComment(c) {
+  const taskId = c.task_id != null ? String(c.task_id) : (c.project_id != null ? String(c.project_id) : null);
+  return {
+    id: String(c.id),
+    taskId,
+    userId: c.user_id != null ? String(c.user_id) : (c.employee_id != null ? String(c.employee_id) : ''),
+    comment: c.body || '',
+    attachments: [],
+    isPrivate: true,
+    createdAt: c.created_at || new Date().toISOString(),
+  };
+}
+function mapApiSupportRequest(sr) {
+  return {
+    id: String(sr.id),
+    taskId: sr.task_id != null ? String(sr.task_id) : '',
+    type: sr.request_type || 'missing_product',
+    productId: sr.product_id != null ? String(sr.product_id) : '',
+    productName: sr.product?.name || sr.title || '',
+    message: sr.description || sr.title || '',
+    status: sr.status || 'pending',
+    createdAt: sr.created_at || new Date().toISOString(),
+    resolvedAt: sr.responded_at || null,
+  };
+}
+function mapApiProductBooking(pb) {
+  const startStr = pb.start_date ? String(pb.start_date) : '';
+  const endStr = pb.end_date ? String(pb.end_date) : '';
+  return {
+    id: String(pb.id),
+    taskId: pb.task_id != null ? String(pb.task_id) : '',
+    productId: pb.product_id != null ? String(pb.product_id) : '',
+    quantity: pb.quantity_reserved ?? 1,
+    startDate: toDateOnly(startStr),
+    startTime: startStr && startStr.length > 10 ? startStr.slice(11, 16) : '',
+    endDate: toDateOnly(endStr),
+    endTime: endStr && endStr.length > 10 ? endStr.slice(11, 16) : '',
+  };
+}
 
 const STORAGE_KEY = 'ghuraab_app_data';
 
 const defaultServices = [
-  { id: 1, title: 'الفعاليات الافتراضية', desc: 'تنظيم وإدارة الفعاليات الافتراضية والمؤتمرات أونلاين باحترافية.', customImage: '', hasGallery: false, youtube: false },
-  { id: 2, title: 'التصوير والتوثيق', desc: 'تصوير وتوثيق احترافي لجميع فعالياتكم.', customImage: '', hasGallery: true, youtube: false },
-  { id: 3, title: 'تنظيم المؤتمرات والمعارض', desc: 'تنظيم مؤتمرات ومعارض احترافية من التخطيط حتى التنفيذ والتوثيق، وإدارة الفعاليات المصاحبة بأعلى المعايير.', customImage: '', hasGallery: false, youtube: true },
+  { id: 1, title: 'الفعاليات الافتراضية', desc: 'تنظيم وإدارة الفعاليات الافتراضية والمؤتمرات أونلاين باحترافية.', customImage: '', hasGallery: false, youtube: '' },
+  { id: 2, title: 'التصوير والتوثيق', desc: 'تصوير وتوثيق احترافي لجميع فعالياتكم.', customImage: '', hasGallery: true, youtube: '' },
+  { id: 3, title: 'تنظيم المؤتمرات والمعارض', desc: 'تنظيم مؤتمرات ومعارض احترافية من التخطيط حتى التنفيذ والتوثيق، وإدارة الفعاليات المصاحبة بأعلى المعايير.', customImage: '', hasGallery: false, youtube: '' },
 ];
 
 const defaultArticles = [
@@ -171,23 +277,70 @@ const AppDataContext = createContext(null);
 export function AppDataProvider({ children }) {
   const [data, setData] = useState(getDefaultData);
   const initialLoadDone = useRef(false);
+  const auth = useAuth();
+  const hasPermission = auth?.hasPermission ?? (() => false);
+  const role = auth?.user?.role ?? auth?.role ?? '';
 
   useEffect(() => {
-    loadDataFromStorage().then((parsed) => {
-      if (parsed) {
-        setData(mergeLoadedData(parsed));
-      } else {
-        const fromLs = loadDataFromLocalStorage();
-        if (fromLs) {
-          const merged = mergeLoadedData(fromLs);
-          setData(merged);
-          saveDataToStorage(buildToSave(merged)).catch(() => {});
+    // جلب البيانات من الـ API أولاً ثم دمجها مع المحلية
+    const loadAll = async () => {
+      let parsed = null;
+      try { parsed = await loadDataFromStorage(); } catch (_) {}
+      const fromLs = loadDataFromLocalStorage();
+      const merged = mergeLoadedData(parsed || fromLs);
+      setData(merged);
+      if (!parsed && fromLs) saveDataToStorage(buildToSave(merged)).catch(() => {});
+
+      // جلب الخدمات من API (عام)
+      try {
+        const servicesRes = await publicApi.services();
+        const list = servicesRes?.data || servicesRes;
+        if (Array.isArray(list)) {
+          setData((d) => ({ ...d, services: list.map(mapApiService) }));
         }
-      }
+      } catch (_) {}
+
+      // جلب صور معرض الأعمال من API (عام)
+      try {
+        const gRes = await publicApi.galleryImages();
+        const list = gRes?.data || gRes;
+        if (Array.isArray(list)) {
+          setData((d) => ({ ...d, galleryImages: list.map((x) => ({ id: x.id, url: x.url || x.path || '' })) }));
+        }
+      } catch (_) {}
+
+      // جلب صور عرض الفعاليات من API (عام)
+      try {
+        const vRes = await publicApi.serviceEventImages();
+        const list = vRes?.data || vRes;
+        if (Array.isArray(list)) {
+          setData((d) => ({
+            ...d,
+            virtualEventsItems: list.map((x) => ({
+              id: x.id,
+              title: x.title || '',
+              image: x.url || x.path || '',
+              serviceId: x.service_id != null ? String(x.service_id) : null,
+            })),
+          }));
+        }
+      } catch (_) {}
+
+      // جلب المقالات من API (عام)
+      try {
+        const blogRes = await publicApi.blog();
+        const posts = blogRes?.data || blogRes;
+        if (Array.isArray(posts) && posts.length > 0) {
+          setData((d) => ({ ...d, articles: posts.map(mapApiBlog) }));
+        }
+      } catch (_) {}
+
+      // بيانات الأدمن (حجوزات، أقسام، موظفين، منتجات) تُجلب فقط عبر refreshFromAPI
+      // التي تُستدعى من AdminDashboard بعد تسجيل الدخول
+
       initialLoadDone.current = true;
-    }).catch(() => {
-      initialLoadDone.current = true;
-    });
+    };
+    loadAll();
   }, []);
 
   useEffect(() => {
@@ -199,6 +352,145 @@ export function AppDataProvider({ children }) {
       }
     });
   }, [data]);
+
+  // تحديث البيانات من API — يُستدعى من الداشبورد فقط لمن لديه صلاحية (مثلاً bookings.view)
+  // نستدعي كل endpoint فقط إذا كان للمستخدم الصلاحية المناسبة (تفادي 403 للمشرف)
+  const refreshFromAPI = async () => {
+    const tokenData = getToken();
+    if (!tokenData?.token) return;
+    if (typeof window !== 'undefined' && window.location.pathname.includes('/admin/login')) return;
+    if (hasPermission('bookings.view')) {
+      try {
+        const bookingsRes = await adminApi.bookings();
+        const bList = bookingsRes?.data ?? (Array.isArray(bookingsRes) ? bookingsRes : []);
+        if (Array.isArray(bList)) {
+          setData((d) => ({ ...d, bookings: bList.map(mapApiBooking) }));
+        }
+      } catch (_) {}
+    }
+    if (role === 'super_admin' || hasPermission('departments.view')) {
+      try {
+        const depsRes = await adminApi.departments();
+        const dList = depsRes?.data || (Array.isArray(depsRes) ? depsRes : []);
+        if (Array.isArray(dList)) setData((d) => ({ ...d, departments: dList.map(mapApiDepartment) }));
+      } catch (_) {}
+    }
+    if (role === 'super_admin' || hasPermission('users.view')) {
+      try {
+        const empsRes = await adminApi.employees();
+        const eList = empsRes?.data || (Array.isArray(empsRes) ? empsRes : []);
+        if (Array.isArray(eList)) setData((d) => ({ ...d, users: eList.map(mapApiEmployee) }));
+      } catch (_) {}
+    }
+    // للمشرف: استخدم مسارات supervisor/directory لتفادي 403 من admin/*
+    if (role === 'supervisor') {
+      try {
+        const depsRes = await supervisorApi.directoryDepartments();
+        const list = depsRes?.data || depsRes;
+        if (Array.isArray(list)) setData((d) => ({ ...d, departments: list.map(mapApiDepartment) }));
+      } catch (_) {}
+      try {
+        const empsRes = await supervisorApi.directoryEmployees();
+        const list = empsRes?.data || empsRes;
+        if (Array.isArray(list)) setData((d) => ({ ...d, users: list.map(mapApiEmployee) }));
+      } catch (_) {}
+    }
+    if (role === 'super_admin' || hasPermission('products.view')) {
+      try {
+        const prodsRes = await adminApi.products();
+        const pList = prodsRes?.data || (Array.isArray(prodsRes) ? prodsRes : []);
+        if (Array.isArray(pList)) setData((d) => ({ ...d, resources: pList.map(mapApiProduct) }));
+      } catch (_) {}
+    }
+    try {
+      const servicesRes = await publicApi.services();
+      const list = servicesRes?.data || servicesRes;
+      if (Array.isArray(list)) {
+        setData((d) => ({ ...d, services: list.map(mapApiService) }));
+      }
+    } catch (_) {}
+    try {
+      const gRes = await publicApi.galleryImages();
+      const list = gRes?.data || gRes;
+      if (Array.isArray(list)) {
+        setData((d) => ({ ...d, galleryImages: list.map((x) => ({ id: x.id, url: x.url || x.path || '' })) }));
+      }
+    } catch (_) {}
+    try {
+      const vRes = await publicApi.serviceEventImages();
+      const list = vRes?.data || vRes;
+      if (Array.isArray(list)) {
+        setData((d) => ({
+          ...d,
+          virtualEventsItems: list.map((x) => ({
+            id: x.id,
+            title: x.title || '',
+            image: x.url || x.path || '',
+            serviceId: x.service_id != null ? String(x.service_id) : null,
+          })),
+        }));
+      }
+    } catch (_) {}
+    try {
+      const blogRes = await publicApi.blog();
+      const posts = blogRes?.data || blogRes;
+      if (Array.isArray(posts) && posts.length > 0) {
+        setData((d) => ({ ...d, articles: posts.map(mapApiBlog) }));
+      }
+    } catch (_) {}
+    if (role === 'super_admin') {
+      try {
+        const rolesRes = await adminApi.roles();
+        const rList = rolesRes?.data ?? (Array.isArray(rolesRes) ? rolesRes : []);
+        if (Array.isArray(rList) && rList.length > 0) {
+          setData((d) => ({ ...d, roles: rList }));
+        }
+      } catch (_) {}
+    }
+    if (hasPermission('tasks.edit')) {
+      try {
+        const tasksRes = await adminApi.tasks(200);
+        const tList = tasksRes?.data ?? (Array.isArray(tasksRes) ? tasksRes : []);
+        if (Array.isArray(tList)) {
+          setData((d) => ({ ...d, tasks: tList.map(mapApiTask) }));
+        }
+      } catch (_) {}
+      try {
+        const commentsRes = await adminApi.comments(200);
+        const cList = commentsRes?.data ?? (Array.isArray(commentsRes) ? commentsRes : []);
+        if (Array.isArray(cList)) {
+          setData((d) => ({ ...d, taskComments: cList.map(mapApiComment) }));
+        }
+      } catch (_) {}
+    }
+    // طلبات الدعم: مشرف يستدعي مسار المشرف، أدمن يستدعي مسار الأدمن (يحتاج tasks.edit)
+    if (role === 'supervisor') {
+      try {
+        const srRes = await supervisorApi.supportRequests(200);
+        const raw = srRes?.data ?? (Array.isArray(srRes) ? srRes : []);
+        const list = Array.isArray(raw) ? raw : [];
+        const supportList = list.map(mapApiSupportRequest);
+        setData((d) => ({ ...d, employeeRequests: supportList, supervisorRequests: supportList }));
+      } catch (_) {}
+    } else if (hasPermission('tasks.edit')) {
+      try {
+        const srRes = await adminApi.supportRequests(200);
+        const raw = srRes?.data ?? (Array.isArray(srRes) ? srRes : []);
+        const list = Array.isArray(raw) ? raw : [];
+        const supportList = list.map(mapApiSupportRequest);
+        setData((d) => ({ ...d, employeeRequests: supportList, supervisorRequests: supportList }));
+      } catch (_) {}
+    }
+    if (hasPermission('resources.viewTable')) {
+      try {
+        const pbRes = await adminApi.productBookings({ perPage: 200 });
+        const pbRaw = pbRes?.data ?? (Array.isArray(pbRes) ? pbRes : []);
+        const pbList = Array.isArray(pbRaw) ? pbRaw : [];
+        const taskBookings = pbList.filter((pb) => pb.task_id != null).map(mapApiProductBooking);
+        setData((d) => ({ ...d, productSelections: taskBookings }));
+      } catch (_) {}
+    }
+  };
 
   const setServices = (fn) => setData((d) => ({ ...d, services: fn(d.services) }));
   const setArticles = (fn) => setData((d) => ({ ...d, articles: fn(d.articles) }));
@@ -218,7 +510,7 @@ export function AppDataProvider({ children }) {
   const setSupervisorRequests = (fn) => setData((d) => ({ ...d, supervisorRequests: fn(d.supervisorRequests || defaultSupervisorRequests) }));
 
   return (
-    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setEmployeeRequests, setSupervisorRequests }}>
+    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setEmployeeRequests, setSupervisorRequests, refreshFromAPI }}>
       {children}
     </AppDataContext.Provider>
   );

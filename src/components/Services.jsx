@@ -1,42 +1,23 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useScrollReveal } from '../hooks/useScrollReveal';
 import { useAppData } from '../context/AppDataContext';
 import styles from './Services.module.css';
 
-const GALLERY_PAGE_SIZE = 3;
-const YOUTUBE_LINK = 'https://youtube.com/@crow__em?si=79KhoqDyqenk5xd6';
-
-function GalleryImage({ src }) {
-  const [loaded, setLoaded] = useState(false);
-  return (
-    <div className={styles.captureItem}>
-      <div className={styles.captureThumb}>
-        {!loaded && <span className={styles.capturePlaceholder} aria-hidden />}
-        <img
-          src={src}
-          alt=""
-          loading="eager"
-          decoding="async"
-          fetchPriority="low"
-          onLoad={() => setLoaded(true)}
-          style={{ opacity: loaded ? 1 : 0 }}
-          className={styles.captureImg}
-        />
-      </div>
-      <span className={styles.captureName}>{src.split('/').pop()}</span>
-    </div>
-  );
-}
-
 function Services() {
   const ref = useScrollReveal();
-  const { services, galleryImages = [], virtualEventsItems = [] } = useAppData();
-  const [activeGallery, setActiveGallery] = useState(null);
-  const [visibleCount, setVisibleCount] = useState(GALLERY_PAGE_SIZE);
+  const { services, virtualEventsItems = [] } = useAppData();
+  const [activeServiceId, setActiveServiceId] = useState(null);
 
-  const galleryList = galleryImages.map((item) => (typeof item === 'string' ? item : item.url));
-  const showMore = () => setVisibleCount((c) => Math.min(c + GALLERY_PAGE_SIZE, galleryList.length));
-  const visibleImages = galleryList.slice(0, visibleCount);
+  const byService = useMemo(() => {
+    const map = new Map();
+    (virtualEventsItems || []).forEach((x) => {
+      const sid = x?.serviceId != null ? String(x.serviceId) : null;
+      if (!sid) return;
+      if (!map.has(sid)) map.set(sid, []);
+      map.get(sid).push(x);
+    });
+    return map;
+  }, [virtualEventsItems]);
 
   return (
     <section id="services" className={styles.section} ref={ref}>
@@ -47,7 +28,7 @@ function Services() {
           نقدم حزمة متكاملة من الخدمات لتغطية كل احتياجات فعاليتك.
         </p>
         <div className={styles.grid}>
-          {services.map((s, i) => (
+          {services.map((s) => (
             <div key={s.id} className={`${styles.card} ${s.customImage ? styles.cardWithImage : ''} reveal`}>
               {s.customImage ? (
                 <div className={styles.cardImageWrap}>
@@ -62,20 +43,22 @@ function Services() {
               )}
               <h3 className={styles.cardTitle}>{s.title}</h3>
               <p className={styles.cardDesc}>{s.desc}</p>
-              {i === 0 && (
+
+              {(byService.get(String(s.id)) || []).length > 0 && (
                 <div className={styles.captureButtonWrap}>
                   <button
                     type="button"
                     className={styles.captureButton}
-                    onClick={() => setActiveGallery(activeGallery === i ? null : i)}
+                    onClick={() => setActiveServiceId(activeServiceId === String(s.id) ? null : String(s.id))}
                   >
                     عرض الفعاليات
                   </button>
                 </div>
               )}
-              {s.youtube && (
+
+              {s.youtube && typeof s.youtube === 'string' && s.youtube.trim() !== '' && (
                 <a
-                  href={YOUTUBE_LINK}
+                  href={s.youtube.trim()}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={styles.youtubeLink}
@@ -89,29 +72,21 @@ function Services() {
                   <span>شاهد أعمالنا على يوتيوب</span>
                 </a>
               )}
-              {s.hasGallery && (
-                <div className={styles.captureButtonWrap}>
-                  <button
-                    type="button"
-                    className={styles.captureButton}
-                    onClick={() => setActiveGallery(activeGallery === i ? null : i)}
-                  >
-                    عرض الأعمال
-                  </button>
-                </div>
-              )}
             </div>
           ))}
         </div>
-        {activeGallery === 0 && (
+
+        {activeServiceId && (
           <div className={styles.captureSection}>
             <div className={styles.captureHeader}>
               <h3 className={styles.captureTitle}>عرض الفعاليات</h3>
-              <p className={styles.captureSubtitle}>فعاليات افتراضية ومؤتمرات أونلاين</p>
+              <p className={styles.captureSubtitle}>
+                {(services || []).find((x) => String(x.id) === String(activeServiceId))?.title || ''}
+              </p>
             </div>
-            {virtualEventsItems.length > 0 ? (
+            {(byService.get(String(activeServiceId)) || []).length > 0 ? (
               <div className={styles.captureGrid}>
-                {virtualEventsItems.map((item) => (
+                {(byService.get(String(activeServiceId)) || []).map((item) => (
                   <div key={item.id} className={styles.captureItem}>
                     <div className={styles.captureThumb}>
                       {item.image && <img src={item.image} alt="" className={styles.captureImg} loading="eager" decoding="async" />}
@@ -121,25 +96,7 @@ function Services() {
                 ))}
               </div>
             ) : (
-              <p className={styles.emptyGallery}>لا توجد فعاليات لعرضها.</p>
-            )}
-          </div>
-        )}
-        {activeGallery === 1 && (
-          <div className={styles.captureSection}>
-            <div className={styles.captureHeader}>
-              <h3 className={styles.captureTitle}>أعمال التصوير والتوثيق</h3>
-              <p className={styles.captureSubtitle}>معرض من أعمالنا</p>
-            </div>
-            <div className={styles.captureGrid}>
-              {visibleImages.map((src) => (
-                <GalleryImage key={src} src={src} />
-              ))}
-            </div>
-            {visibleCount < galleryList.length && (
-              <button type="button" className={styles.captureButton} onClick={showMore} style={{ marginTop: '1rem' }}>
-                عرض المزيد
-              </button>
+              <p className={styles.emptyGallery}>لا توجد صور لعرضها.</p>
             )}
           </div>
         )}

@@ -126,9 +126,29 @@
   margin-top: 0.4rem;
 }
 
-.dateRange .input {
+.dateRange .input,
+.dateRange .dateTimeInput,
+.dateRange .dateTimeWrap {
   flex: 1;
   min-width: 140px;
+}
+
+.dateTimeWrap {
+  cursor: pointer;
+  display: block;
+}
+.dateTimeWrap .dateTimeInput {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.dateTimeInput {
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+.dateTimeInput::-webkit-calendar-picker-indicator {
+  opacity: 0.6;
+  cursor: pointer;
 }
 
 .dateRangeSep {

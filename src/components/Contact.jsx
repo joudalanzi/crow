@@ -1,33 +1,66 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useScrollReveal } from '../hooks/useScrollReveal';
 import { useAppData } from '../context/AppDataContext';
+import { publicApi } from '../utils/api';
 import styles from './Contact.module.css';
 
 function Contact() {
   const ref = useScrollReveal();
+  const dateFromRef = useRef(null);
+  const dateToRef = useRef(null);
+  const timeRef = useRef(null);
   const { setBookings } = useAppData();
   const [form, setForm] = useState({ name: '', mobile: '', service: '', dateFrom: '', dateTo: '', time: '', message: '' });
   const [errors, setErrors] = useState({});
   const [success, setSuccess] = useState(false);
+
+  const openPicker = (inputRef) => (e) => {
+    const el = inputRef?.current;
+    if (el && typeof el.showPicker === 'function') {
+      e.preventDefault();
+      el.showPicker();
+    }
+  };
 
   const isReady = form.name.trim() && form.mobile.trim();
 
   const validate = () => {
     const e = {};
     if (!form.name.trim()) e.name = 'الاسم مطلوب';
-    if (!form.mobile.trim()) e.mobile = 'رقم الجوال مطلوب';
-    else if (!/^[\d\s+\-()]{8,}$/.test(form.mobile.replace(/\s/g, ''))) e.mobile = 'رقم جوال غير صالح';
+    if (!form.mobile.trim()) {
+      e.mobile = 'رقم الجوال مطلوب';
+    } else {
+      const normalized = form.mobile.trim();
+      const saPattern = /^(05\d{8}|\+9665\d{8})$/;
+      if (!saPattern.test(normalized)) {
+        e.mobile = 'يرجى إدخال رقم جوال سعودي بصيغة 05xxxxxxxx أو +9665xxxxxxxx';
+      }
+    }
     if (form.dateFrom && form.dateTo && form.dateFrom > form.dateTo) e.dateTo = 'تاريخ النهاية يجب أن يكون بعد البداية';
     setErrors(e);
     return Object.keys(e).length === 0;
   };
 
-  const handleSubmit = (ev) => {
+  const handleSubmit = async (ev) => {
     ev.preventDefault();
     if (!validate()) return;
-    setBookings((prev) => [
-      ...prev,
-      {
+
+    const bookingData = {
+      name: form.name.trim(),
+      phone: form.mobile.trim(),
+      event_type: form.service,
+      preferred_date: form.dateFrom || null,
+      message: form.message.trim()
+        ? `${form.service ? form.service + ' - ' : ''}${form.dateFrom ? 'من ' + form.dateFrom + (form.dateTo ? ' إلى ' + form.dateTo : '') + ' - ' : ''}${form.time ? form.time + ' - ' : ''}${form.message.trim()}`
+        : null,
+    };
+
+    // أرسل للـ API
+    try {
+      await publicApi.booking(bookingData);
+    } catch (_) {
+      // fallback: حفظ محلي
+      setBookings((prev) => [...prev, {
         id: Date.now(),
         name: form.name.trim(),
         email: '',
@@ -39,8 +72,9 @@ function Contact() {
         time: form.time.trim() || '',
         status: 'pending',
         message: form.message.trim(),
-      },
-    ]);
+      }]);
+    }
+
     setSuccess(true);
     setForm({ name: '', mobile: '', service: '', dateFrom: '', dateTo: '', time: '', message: '' });
     setErrors({});
@@ -104,53 +138,45 @@ function Contact() {
             <label className={styles.label}>
               <span className={styles.labelText}>التاريخ (من — إلى)</span>
               <div className={styles.dateRange}>
-                <input
-                  type="date"
-                  className={`${styles.input} ${errors.dateFrom ? styles.inputError : ''}`}
-                  value={form.dateFrom}
-                  onChange={(e) => handleChange('dateFrom', e.target.value)}
-                  min={new Date().toISOString().slice(0, 10)}
-                />
+                <div className={styles.dateTimeWrap} onClick={openPicker(dateFromRef)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPicker(dateFromRef)(e); } }} aria-label="فتح منتقي التاريخ من">
+                  <input
+                    ref={dateFromRef}
+                    type="date"
+                    className={`${styles.input} ${styles.dateTimeInput} ${errors.dateFrom ? styles.inputError : ''}`}
+                    value={form.dateFrom}
+                    onChange={(e) => handleChange('dateFrom', e.target.value)}
+                    min={new Date().toISOString().slice(0, 10)}
+                    aria-label="التاريخ من"
+                  />
+                </div>
                 <span className={styles.dateRangeSep}>إلى</span>
-                <input
-                  type="date"
-                  className={`${styles.input} ${errors.dateTo ? styles.inputError : ''}`}
-                  value={form.dateTo}
-                  onChange={(e) => handleChange('dateTo', e.target.value)}
-                  min={form.dateFrom || new Date().toISOString().slice(0, 10)}
-                />
+                <div className={styles.dateTimeWrap} onClick={openPicker(dateToRef)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPicker(dateToRef)(e); } }} aria-label="فتح منتقي التاريخ إلى">
+                  <input
+                    ref={dateToRef}
+                    type="date"
+                    className={`${styles.input} ${styles.dateTimeInput} ${errors.dateTo ? styles.inputError : ''}`}
+                    value={form.dateTo}
+                    onChange={(e) => handleChange('dateTo', e.target.value)}
+                    min={form.dateFrom || new Date().toISOString().slice(0, 10)}
+                    aria-label="التاريخ إلى"
+                  />
+                </div>
               </div>
               {errors.dateTo && <span className={styles.error}>{errors.dateTo}</span>}
             </label>
             <label className={styles.label}>
               <span className={styles.labelText}>الوقت</span>
-              <select
-                className={styles.select}
-                value={form.time}
-                onChange={(e) => handleChange('time', e.target.value)}
-              >
-                <option value="">اختر الوقت</option>
-                <optgroup label="صباح">
-                  <option value="06:00">٦:٠٠ صباحاً</option>
-                  <option value="07:00">٧:٠٠ صباحاً</option>
-                  <option value="08:00">٨:٠٠ صباحاً</option>
-                  <option value="09:00">٩:٠٠ صباحاً</option>
-                  <option value="10:00">١٠:٠٠ صباحاً</option>
-                  <option value="11:00">١١:٠٠ صباحاً</option>
-                  <option value="12:00">١٢:٠٠ ظهراً</option>
-                </optgroup>
-                <optgroup label="مساء">
-                  <option value="13:00">١:٠٠ مساءً</option>
-                  <option value="14:00">٢:٠٠ مساءً</option>
-                  <option value="15:00">٣:٠٠ مساءً</option>
-                  <option value="16:00">٤:٠٠ مساءً</option>
-                  <option value="17:00">٥:٠٠ مساءً</option>
-                  <option value="18:00">٦:٠٠ مساءً</option>
-                  <option value="19:00">٧:٠٠ مساءً</option>
-                  <option value="20:00">٨:٠٠ مساءً</option>
-                  <option value="21:00">٩:٠٠ مساءً</option>
-                </optgroup>
-              </select>
+              <div className={styles.dateTimeWrap} onClick={openPicker(timeRef)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPicker(timeRef)(e); } }} aria-label="فتح منتقي الوقت">
+                <input
+                  ref={timeRef}
+                  type="time"
+                  className={`${styles.input} ${styles.dateTimeInput}`}
+                  value={form.time}
+                  onChange={(e) => handleChange('time', e.target.value)}
+                  step={1800}
+                  aria-label="الوقت"
+                />
+              </div>
             </label>
             <label className={styles.label}>
               <span className={styles.labelText}>احتياجاتك</span>

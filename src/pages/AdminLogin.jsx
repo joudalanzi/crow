@@ -309,7 +309,7 @@ export default function AdminLogin() {
                       autoFocus
                     />
                     <button type="button" className={styles.eyeBtn} onClick={() => setShowNewPw((v) => !v)}>
-                      {showNewPw ? '🙈' : '👁'}
+                      {showNewPw ? 'إخفاء' : 'عرض'}
                     </button>
                   </div>
                 </label>
@@ -335,7 +335,7 @@ export default function AdminLogin() {
                       onChange={(e) => setConfirmPw(e.target.value)}
                     />
                     <button type="button" className={styles.eyeBtn} onClick={() => setShowConfirmPw((v) => !v)}>
-                      {showConfirmPw ? '🙈' : '👁'}
+                      {showConfirmPw ? 'إخفاء' : 'عرض'}
                     </button>
                   </div>
                 </label>

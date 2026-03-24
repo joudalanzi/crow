@@ -42,7 +42,7 @@ export const PRODUCT_LIVE_STATUS = {
   UNAVAILABLE: 'unavailable',
 };
 
-// --- قائمة الصلاحيات الكاملة (42 صلاحية) ---
+// --- قائمة الصلاحيات الكاملة ---
 export const ALL_PERMISSIONS = {
   // المشاريع
   'bookings.view':         'عرض قائمة المشاريع',
@@ -70,6 +70,7 @@ export const ALL_PERMISSIONS = {
   'support.cancelAndNotify':      'إلغاء الحجز وإشعار الموظف',
   'support.resolveRequest':       'البت في طلب المشرف — تم التوفير',
   'support.cancelRequest':        'البت في طلب المشرف — إلغاء الحجز',
+  'support.handleSupervisorRequests': 'تحديث طلبات الدعم كمشرف (مسار /supervisor/support-requests)',
   // الأقسام
   'departments.view':   'عرض الأقسام',
   'departments.add':    'إضافة قسم',
@@ -105,6 +106,7 @@ export const ALL_PERMISSIONS = {
   'permissions.view': 'عرض صلاحيات المستخدمين',
   'permissions.edit': 'تعديل دور/صلاحية أي مستخدم',
   // المرفقات
+  'attachments.upload': 'رفع مرفقات الملاحظات',
   'attachments.edit': 'استبدال مرفقات الملاحظات',
 };
 
@@ -120,7 +122,7 @@ export const PERMISSION_GROUPS = [
   { label: 'الفعاليات والخدمات',   keys: ['services.view','services.add','services.edit','services.delete','services.galleryAdd','services.galleryEdit','services.galleryDelete','services.virtualAdd','services.virtualEdit','services.virtualDelete'] },
   { label: 'المدونة',              keys: ['blog.view','blog.add','blog.edit','blog.delete'] },
   { label: 'الصلاحيات',            keys: ['permissions.view','permissions.edit'] },
-  { label: 'المرفقات',              keys: ['attachments.edit'] },
+  { label: 'المرفقات',              keys: ['attachments.upload', 'attachments.edit'] },
 ];
 
 // الصلاحيات الافتراضية لكل دور
@@ -132,40 +134,43 @@ export const DEFAULT_ROLE_PERMISSIONS = {
     'bookings.view': true, 'bookings.add': true, 'bookings.edit': true, 'bookings.delete': true, 'bookings.changeStatus': true, 'bookings.editTaskDate': true,
     'tasks.add': true, 'tasks.edit': true, 'tasks.delete': true, 'tasks.changeStatus': true,
     'resources.viewTable': true, 'resources.book': false, 'resources.requestMissing': false, 'resources.requestBooked': false, 'resources.notes': false, 'resources.acknowledgment': false,
-    'support.viewEmployeeRequests': true, 'support.escalateToAdmin': false, 'support.notifyEmployee': false, 'support.cancelAndNotify': false, 'support.resolveRequest': true, 'support.cancelRequest': true,
+    'support.viewEmployeeRequests': true, 'support.escalateToAdmin': false, 'support.notifyEmployee': false, 'support.cancelAndNotify': false, 'support.handleSupervisorRequests': false, 'support.resolveRequest': true, 'support.cancelRequest': true,
     'departments.view': true, 'departments.add': true, 'departments.edit': true, 'departments.delete': true,
     'products.view': true, 'products.add': true, 'products.edit': true, 'products.delete': true,
     'users.view': true, 'users.add': true, 'users.edit': true, 'users.delete': true,
     'services.view': true, 'services.add': true, 'services.edit': true, 'services.delete': true, 'services.galleryAdd': true, 'services.galleryEdit': true, 'services.galleryDelete': true, 'services.virtualAdd': true, 'services.virtualEdit': true, 'services.virtualDelete': true,
     'blog.view': true, 'blog.add': true, 'blog.edit': true, 'blog.delete': true,
     'permissions.view': false, 'permissions.edit': false,
+    'attachments.upload': true,
     'attachments.edit': true,
   },
   supervisor: {
     'bookings.view': true, 'bookings.add': false, 'bookings.edit': true, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.editTaskDate': true,
     'tasks.add': true, 'tasks.edit': true, 'tasks.delete': true, 'tasks.changeStatus': true,
     'resources.viewTable': true, 'resources.book': false, 'resources.requestMissing': false, 'resources.requestBooked': false, 'resources.notes': false, 'resources.acknowledgment': false,
-    'support.viewEmployeeRequests': true, 'support.escalateToAdmin': true, 'support.notifyEmployee': true, 'support.cancelAndNotify': true, 'support.resolveRequest': false, 'support.cancelRequest': false,
+    'support.viewEmployeeRequests': true, 'support.escalateToAdmin': true, 'support.notifyEmployee': true, 'support.cancelAndNotify': true, 'support.handleSupervisorRequests': true, 'support.resolveRequest': false, 'support.cancelRequest': false,
     'departments.view': false, 'departments.add': false, 'departments.edit': false, 'departments.delete': false,
     'products.view': false, 'products.add': false, 'products.edit': false, 'products.delete': false,
     'users.view': true, 'users.add': false, 'users.edit': false, 'users.delete': false,
     'services.view': true, 'services.add': true, 'services.edit': true, 'services.delete': true, 'services.galleryAdd': true, 'services.galleryEdit': true, 'services.galleryDelete': true, 'services.virtualAdd': true, 'services.virtualEdit': true, 'services.virtualDelete': true,
     'blog.view': true, 'blog.add': true, 'blog.edit': true, 'blog.delete': true,
     'permissions.view': false, 'permissions.edit': false,
-    'attachments.edit': false,
+    'attachments.upload': true,
+    'attachments.edit': true,
   },
   employee: {
     'bookings.view': true, 'bookings.add': false, 'bookings.edit': false, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.editTaskDate': false,
     'tasks.add': false, 'tasks.edit': false, 'tasks.delete': false, 'tasks.changeStatus': false,
     'resources.viewTable': true, 'resources.book': true, 'resources.requestMissing': true, 'resources.requestBooked': true, 'resources.notes': true, 'resources.acknowledgment': true,
-    'support.viewEmployeeRequests': false, 'support.escalateToAdmin': false, 'support.notifyEmployee': false, 'support.cancelAndNotify': false, 'support.resolveRequest': false, 'support.cancelRequest': false,
+    'support.viewEmployeeRequests': false, 'support.escalateToAdmin': false, 'support.notifyEmployee': false, 'support.cancelAndNotify': false, 'support.handleSupervisorRequests': false, 'support.resolveRequest': false, 'support.cancelRequest': false,
     'departments.view': false, 'departments.add': false, 'departments.edit': false, 'departments.delete': false,
     'products.view': false, 'products.add': false, 'products.edit': false, 'products.delete': false,
     'users.view': false, 'users.add': false, 'users.edit': false, 'users.delete': false,
     'services.view': false, 'services.add': false, 'services.edit': false, 'services.delete': false, 'services.galleryAdd': false, 'services.galleryEdit': false, 'services.galleryDelete': false, 'services.virtualAdd': false, 'services.virtualEdit': false, 'services.virtualDelete': false,
     'blog.view': false, 'blog.add': false, 'blog.edit': false, 'blog.delete': false,
     'permissions.view': false, 'permissions.edit': false,
-    'attachments.edit': false,
+    'attachments.upload': true,
+    'attachments.edit': true,
   },
   // دور متدرب: افتراضياً بدون صلاحيات، يُضبط من شاشة الأدوار إن لزم
   intern: {},

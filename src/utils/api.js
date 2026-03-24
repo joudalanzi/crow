@@ -2,6 +2,10 @@ const BASE = '/api';
 
 const TOKEN_KEY = 'ghuraab_token';
 
+/** رسالة موحّدة عند محاولة استدعاء API محمي بدون JWT (تظهر في alert / معالجات الأخطاء) */
+export const NO_API_TOKEN_MESSAGE =
+  'لا يوجد توكن تسجيل دخول للسيرفر (JWT). الحل: شغّل الباكند، ثم من «تسجيل الخروج» ثم «تسجيل الدخول» بنفس الحساب مع اتصال الـ API ناجح. وضع التطوير المحلي بدون سيرفر يبقيك داخل اللوحة لكن دون حفظ على الخادم.';
+
 /**
  * يقرأ التوكن من التخزين ويتحقق أنه نص غير فارغ.
  * يدعم الشكل JSON { token, guard } أو (للتوافق) نص JWT مباشرة.
@@ -62,7 +66,7 @@ async function request(method, path, body) {
 
   // إذا كان المسار يتطلب توكن ولا يوجد توكن → لا ترسل الطلب
   if (pathRequiresToken(path) && !auth.Authorization) {
-    throw { status: 401, data: { message: 'لا يوجد توكن' } };
+    throw { status: 401, data: { message: NO_API_TOKEN_MESSAGE } };
   }
 
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json', ...auth };
@@ -104,7 +108,7 @@ async function requestForm(method, path, formData) {
   const auth = getAuth();
 
   if (pathRequiresToken(path) && !auth.Authorization) {
-    throw { status: 401, data: { message: 'لا يوجد توكن' } };
+    throw { status: 401, data: { message: NO_API_TOKEN_MESSAGE } };
   }
 
   const headers = { Accept: 'application/json', ...auth };
@@ -156,6 +160,9 @@ export const publicApi = {
 
 // ─── Admin ───────────────────────────────────────────────
 export const adminApi = {
+  // جلسة المستخدم + صلاحيات فعلية من السيرفر (تطابق hasPermission في الباكند)
+  me: () => get('/admin/me'),
+
   // Stats
   stats: () => get('/admin/stats'),
 
@@ -275,14 +282,21 @@ export const adminApi = {
 
   comments:        (perPage)  => get(`/admin/comments?per_page=${perPage || 100}&page=1`),
   createComment:   (data)     => post('/admin/comments', data),
-  /** FormData: body, task_id, attachments[] */
-  createCommentWithFiles: (formData) => postForm('/admin/comments', formData),
+  /** task_id + اختياري body + ملفات — يمر عبر comment.store (tasks.add أو attachments.upload) */
+  createCommentWithFiles: ({ task_id, body, files }) => {
+    const fd = new FormData();
+    fd.append('task_id', String(task_id));
+    if (body) fd.append('body', body);
+    (files || []).forEach((f) => fd.append('attachments[]', f));
+    return postForm('/admin/comments', fd);
+  },
+  deleteComment:   (id)       => del(`/admin/comments/${id}`),
+  /** استبدال مرفق واحد (صلاحية attachments.edit) — مثلاً بعد تعديل الصورة خارج النظام */
   replaceCommentAttachment: (commentId, index, file) => {
     const fd = new FormData();
     fd.append('file', file);
     return postForm(`/admin/comments/${commentId}/attachments/${index}`, fd);
   },
-  deleteComment:   (id)       => del(`/admin/comments/${id}`),
 
   // طلبات الدعم (أدمن)
   supportRequests: (perPage) => get(`/admin/support-requests?per_page=${perPage || 200}&page=1`),
@@ -312,9 +326,31 @@ export const adminApi = {
   updateUserRole:  (id, roleId) => put(`/super-admin/users/${id}/role`, { role: Number(roleId) }),
 };
 
+// ─── Super Admin: طابور التصعيد (employess + isSuperAdmin على المسارات) ───
+export const superAdminApi = {
+  supportRequests: (perPage) => get(`/super-admin/support-requests?per_page=${perPage || 200}&page=1`),
+  updateSupportRequest: (id, data) => put(`/super-admin/support-requests/${id}`, data),
+};
+
 // ─── Employee (employess guard) ──────────────────────────
 export const employeeApi = {
+  supportRequests: (perPage) => get(`/employee/support-requests?per_page=${perPage || 200}&page=1`),
   createSupportRequest: (data) => post('/employee/support-requests', data),
+  /** تعليق على مهمة الموظف — JSON أو FormData عند وجود مرفقات (يلزم attachments.upload) */
+  addTaskComment: (taskId, body, files) => {
+    if (files && files.length) {
+      const fd = new FormData();
+      if (body) fd.append('body', body);
+      files.forEach((f) => fd.append('attachments[]', f));
+      return postForm(`/employee/tasks/${taskId}/comments`, fd);
+    }
+    return post(`/employee/tasks/${taskId}/comments`, { body });
+  },
+  replaceTaskCommentAttachment: (taskId, commentId, index, file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return postForm(`/employee/tasks/${taskId}/comments/${commentId}/attachments/${index}`, fd);
+  },
 };
 
 // ─── Supervisor ─────────────────────────────────────────

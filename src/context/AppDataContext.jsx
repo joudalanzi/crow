@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { loadDataFromStorage, saveDataToStorage, loadDataFromLocalStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
-import { publicApi, adminApi, supervisorApi, getToken } from '../utils/api';
+import { publicApi, adminApi, supervisorApi, employeeApi, getToken } from '../utils/api';
 import { useAuth } from './AuthContext';
 
 // ─── دوال تحويل بيانات API → فرونت إند ──────────────────────────────
@@ -22,9 +22,23 @@ function toDateOnly(val) {
 }
 function mapApiBooking(b) {
   const from = toDateOnly(b.preferred_date || b.dateFrom || '');
-  const to = toDateOnly(b.dateTo || b.preferred_date || '');
-  const dateStr = b.date || (from ? (from === to ? from : `${from} إلى ${to}`) : '');
-  return { id: String(b.id), name: b.name || '', email: b.email || '', mobile: b.phone || '', subject: b.event_type || b.subject || '', date: dateStr, dateFrom: from, dateTo: to, time: b.time || '', status: b.status || 'pending', message: b.message || '' };
+  const to = toDateOnly(b.end_date || b.dateTo || '');
+  const dateStr =
+    b.date ||
+    (from ? (to && to !== from ? `${from} إلى ${to}` : from) : '');
+  return {
+    id: String(b.id),
+    name: b.name || '',
+    email: b.email || '',
+    mobile: b.phone || '',
+    subject: b.event_type || b.subject || '',
+    date: dateStr,
+    dateFrom: from,
+    dateTo: to || from,
+    time: b.time || '',
+    status: b.status || 'pending',
+    message: b.message || '',
+  };
 }
 function mapApiDepartment(d) {
   return { id: String(d.id), name: d.name || '' };
@@ -68,15 +82,27 @@ function mapApiTask(t) {
     updatedAt: t.updated_at,
   };
 }
+function attachmentPublicUrl(a) {
+  if (a.url) return a.url;
+  const path = typeof a.path === 'string' ? a.path.replace(/\\/g, '/').replace(/^\/+/, '') : '';
+  if (!path) return a.data || '';
+  if (/^https?:\/\//i.test(path)) return path;
+  if (path.startsWith('/')) return path;
+  return `/storage/${path}`;
+}
+
 export function mapApiComment(c) {
   const taskId = c.task_id != null ? String(c.task_id) : (c.project_id != null ? String(c.project_id) : null);
   const rawAtt = Array.isArray(c.attachments) ? c.attachments : [];
-  const attachments = rawAtt.map((a) => ({
-    name: a.name || '',
-    type: a.mime || a.type || '',
-    data: a.url || a.data || '',
-    url: a.url || '',
-  }));
+  const attachments = rawAtt.map((a) => {
+    const href = attachmentPublicUrl(a);
+    return {
+      name: a.name || '',
+      type: a.mime || a.type || '',
+      data: href,
+      url: href,
+    };
+  });
   return {
     id: String(c.id),
     taskId,
@@ -88,17 +114,42 @@ export function mapApiComment(c) {
     fromServer: true,
   };
 }
-function mapApiSupportRequest(sr) {
+export function mapApiSupportRequest(sr) {
+  const ctx = sr.event_context || {};
+  const legacy = sr.status || '';
+  const wfRaw = sr.workflow_status != null ? String(sr.workflow_status).trim() : '';
+  const workflowFromApi = wfRaw || null;
+  const workflowStatus =
+    workflowFromApi ||
+    (legacy === 'in_progress'
+      ? 'pending_admin'
+      : legacy === 'closed'
+        ? 'closed'
+        : legacy === 'resolved'
+          ? 'awaiting_supervisor_delivery'
+          : 'pending_supervisor');
   return {
     id: String(sr.id),
     taskId: sr.task_id != null ? String(sr.task_id) : '',
     type: sr.request_type || 'missing_product',
     productId: sr.product_id != null ? String(sr.product_id) : '',
     productName: sr.product?.name || sr.title || '',
+    title: sr.title || '',
     message: sr.description || sr.title || '',
+    workflowStatus,
     status: sr.status || 'pending',
+    adminDecision: sr.admin_decision || null,
+    adminMessage: sr.admin_message || '',
+    superAdminMessage: sr.super_admin_message || '',
+    supervisorToEmployeeMessage: sr.supervisor_to_employee_message || '',
+    eventHeadline: ctx.headline || '',
+    eventSubtitle: ctx.subtitle || '',
     createdAt: sr.created_at || new Date().toISOString(),
     resolvedAt: sr.responded_at || null,
+    closedAt: sr.closed_at || null,
+    forwardedToAdminAt: sr.forwarded_to_admin_at || null,
+    notifiedEmployeeAt: sr.notified_employee_at || null,
+    employee: sr.employee || null,
   };
 }
 function mapApiProductBooking(pb) {
@@ -191,8 +242,7 @@ const defaultTasks = [
 
 const defaultProductSelections = [];
 const defaultTaskComments = [];
-const defaultEmployeeRequests = [];
-const defaultSupervisorRequests = [];
+const defaultSupportRequests = [];
 
 function getDefaultData() {
   return {
@@ -210,8 +260,7 @@ function getDefaultData() {
     tasks: defaultTasks,
     productSelections: defaultProductSelections,
     taskComments: defaultTaskComments,
-    employeeRequests: defaultEmployeeRequests,
-    supervisorRequests: defaultSupervisorRequests,
+    supportRequests: defaultSupportRequests,
   };
 }
 
@@ -246,8 +295,11 @@ function mergeLoadedData(parsed) {
     tasks: Array.isArray(parsed.tasks) ? parsed.tasks : defaultTasks,
     productSelections: Array.isArray(parsed.productSelections) ? parsed.productSelections : defaultProductSelections,
     taskComments: Array.isArray(parsed.taskComments) ? parsed.taskComments : defaultTaskComments,
-    employeeRequests: Array.isArray(parsed.employeeRequests) ? parsed.employeeRequests : defaultEmployeeRequests,
-    supervisorRequests: Array.isArray(parsed.supervisorRequests) ? parsed.supervisorRequests : defaultSupervisorRequests,
+    supportRequests: Array.isArray(parsed.supportRequests) && parsed.supportRequests.length
+      ? parsed.supportRequests
+      : Array.isArray(parsed.employeeRequests) && parsed.employeeRequests.length
+        ? parsed.employeeRequests
+        : defaultSupportRequests,
   };
 }
 
@@ -275,8 +327,7 @@ function buildToSave(data) {
     tasks: data.tasks || defaultTasks,
     productSelections: data.productSelections || defaultProductSelections,
     taskComments: data.taskComments || defaultTaskComments,
-    employeeRequests: data.employeeRequests || defaultEmployeeRequests,
-    supervisorRequests: data.supervisorRequests || defaultSupervisorRequests,
+    supportRequests: data.supportRequests || defaultSupportRequests,
   };
 }
 
@@ -475,24 +526,20 @@ export function AppDataProvider({ children }) {
         }
       } catch (_) {}
     }
-    // طلبات الدعم: مشرف يستدعي مسار المشرف، أدمن يستدعي مسار الأدمن (يحتاج tasks.edit)
-    if (role === 'supervisor') {
-      try {
-        const srRes = await supervisorApi.supportRequests(200);
-        const raw = srRes?.data ?? (Array.isArray(srRes) ? srRes : []);
-        const list = Array.isArray(raw) ? raw : [];
-        const supportList = list.map(mapApiSupportRequest);
-        setData((d) => ({ ...d, employeeRequests: supportList, supervisorRequests: supportList }));
-      } catch (_) {}
-    } else if (hasPermission('tasks.edit')) {
-      try {
-        const srRes = await adminApi.supportRequests(200);
-        const raw = srRes?.data ?? (Array.isArray(srRes) ? srRes : []);
-        const list = Array.isArray(raw) ? raw : [];
-        const supportList = list.map(mapApiSupportRequest);
-        setData((d) => ({ ...d, employeeRequests: supportList, supervisorRequests: supportList }));
-      } catch (_) {}
-    }
+    // طلبات الدعم: أدمن/مشرف كامل، أو موظف (قائمته فقط)
+    try {
+      let srRes = null;
+      if (hasPermission('tasks.edit')) {
+        srRes = await adminApi.supportRequests(300);
+      } else if (role === 'supervisor' || hasPermission('support.viewEmployeeRequests')) {
+        srRes = await supervisorApi.supportRequests(300);
+      } else {
+        srRes = await employeeApi.supportRequests(300);
+      }
+      const raw = srRes?.data ?? (Array.isArray(srRes) ? srRes : []);
+      const list = Array.isArray(raw) ? raw : [];
+      setData((d) => ({ ...d, supportRequests: list.map(mapApiSupportRequest) }));
+    } catch (_) {}
     if (hasPermission('resources.viewTable')) {
       try {
         const pbRes = await adminApi.productBookings({ perPage: 200 });
@@ -518,11 +565,10 @@ export function AppDataProvider({ children }) {
   const setTasks = (fn) => setData((d) => ({ ...d, tasks: fn(d.tasks || defaultTasks) }));
   const setProductSelections = (fn) => setData((d) => ({ ...d, productSelections: fn(d.productSelections || defaultProductSelections) }));
   const setTaskComments = (fn) => setData((d) => ({ ...d, taskComments: fn(d.taskComments || defaultTaskComments) }));
-  const setEmployeeRequests = (fn) => setData((d) => ({ ...d, employeeRequests: fn(d.employeeRequests || defaultEmployeeRequests) }));
-  const setSupervisorRequests = (fn) => setData((d) => ({ ...d, supervisorRequests: fn(d.supervisorRequests || defaultSupervisorRequests) }));
+  const setSupportRequests = (fn) => setData((d) => ({ ...d, supportRequests: fn(d.supportRequests || defaultSupportRequests) }));
 
   return (
-    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setEmployeeRequests, setSupervisorRequests, refreshFromAPI }}>
+    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setSupportRequests, refreshFromAPI }}>
       {children}
     </AppDataContext.Provider>
   );

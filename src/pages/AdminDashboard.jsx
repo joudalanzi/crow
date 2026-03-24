@@ -1,10 +1,10 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useAppData, mapApiComment } from '../context/AppDataContext';
+import { useAppData, mapApiComment, mapApiSupportRequest } from '../context/AppDataContext';
 import { compressAndReadAsDataUrl } from '../utils/imageStorage';
 import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS, ALL_PERMISSIONS, PERMISSION_GROUPS } from '../constants/roles';
-import { adminApi, employeeApi, supervisorApi } from '../utils/api';
+import { adminApi, employeeApi, supervisorApi, superAdminApi, getToken } from '../utils/api';
 import styles from './AdminDashboard.module.css';
 
 // --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
@@ -80,23 +80,48 @@ function getApiError(err, fallback = 'حدث خطأ، جرّب لاحقاً') {
   return fallback;
 }
 
-/** تحويل data URL (من FileReader) إلى File لرفع multipart */
-function dataUrlToFile(dataUrl, filename) {
-  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.includes(',')) {
-    throw new Error('invalid data url');
-  }
-  const arr = dataUrl.split(',');
-  const mimeMatch = arr[0].match(/:(.*?);/);
-  const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
-  const bstr = atob(arr[1]);
-  let n = bstr.length;
-  const u8arr = new Uint8Array(n);
-  while (n--) u8arr[n] = bstr.charCodeAt(n);
-  return new File([u8arr], filename || 'file', { type: mime });
+function httpStatus(err) {
+  if (err == null) return undefined;
+  return err.status ?? err.response?.status;
+}
+
+/** مطابقة معرف الدور رغم اختلاف النوع (رقم مقابل نص) — تجنب فشل الحفظ صامتاً */
+function sameRoleId(a, b) {
+  return String(a) === String(b);
+}
+
+/** لا نُظهر للمستخدم رسائل 403/404 — الواجهة مُخفاة أصلاً حسب الصلاحية */
+function silenceClientError(err) {
+  const s = httpStatus(err);
+  return s === 403 || s === 404;
+}
+
+function alertApiError(err, fallback) {
+  if (silenceClientError(err)) return;
+  alert(getApiError(err, fallback));
+}
+
+function alertFromResponse(err, fallback) {
+  if (silenceClientError(err)) return;
+  const data = err?.response?.data ?? err?.data ?? {};
+  alert(data?.message || (data?.errors && Object.values(data.errors).flat()[0]) || fallback);
 }
 
 export default function AdminDashboard() {
-  const { user, logout, role, canAssignTasks, canEditProductSelection, canManageUsers, canManageDepartments, canManageProducts, isSuperAdmin, hasPermission, refreshPermissions, updateProfile } = useAuth();
+  const {
+    user,
+    logout,
+    role,
+    canAssignTasks,
+    canManageUsers,
+    canManageDepartments,
+    canManageProducts,
+    isSuperAdmin,
+    hasPermission,
+    refreshPermissions,
+    updateProfile,
+    devSessionWithoutApiToken,
+  } = useAuth();
   const {
     services,
     setServices,
@@ -118,16 +143,41 @@ export default function AdminDashboard() {
     setProductSelections,
     taskComments = [],
     setTaskComments,
-    employeeRequests = [],
-    setEmployeeRequests,
-    supervisorRequests = [],
-    setSupervisorRequests,
+    supportRequests = [],
+    setSupportRequests,
     roles = [],
     setRoles,
     refreshFromAPI,
   } = useAppData();
   const navigate = useNavigate();
   const tabs = getTabs(role, user?.permissions || {});
+  const seesOnlyAssignedBookings =
+    hasPermission('bookings.view') && !hasPermission('users.view') && !hasPermission('bookings.edit');
+  const canBookResources = hasPermission('resources.book');
+  /** POST /admin/comments يتطلب tasks.add في الباكند (routes/api.php) */
+  const canPostAdminTaskComment = hasPermission('tasks.add');
+  /** موظف بـ resources.notes دون tasks.add: مسار /employee/tasks/{id}/comments */
+  const canPostEmployeeTaskComment =
+    hasPermission('resources.notes') && seesOnlyAssignedBookings && !canPostAdminTaskComment;
+  const canUsePrivateCommentBox = canPostAdminTaskComment || canPostEmployeeTaskComment;
+  /** رفع مرفقات مع الملاحظة: tasks.add أو attachments.upload (يتوافق مع الباكند) */
+  const canAttachFilesToPrivateComment =
+    hasPermission('tasks.add') || hasPermission('attachments.upload');
+  /** استبدال مرفق موجود (مصوّر يرفع → محرر يعدّل ويعيد رفع نفس المرفق) */
+  const canReplaceCommentAttachments = hasPermission('attachments.edit');
+  const canAckResourceHandover = hasPermission('resources.acknowledgment');
+  const canResolveSupportAsAdmin = hasPermission('support.resolveRequest') || hasPermission('support.cancelRequest');
+  /** يظهر مسار المشرف في الدعم: الدور أو أي صلاحية من مسار الإرسال/الإشعار (أحياناً السيرفر لا يعيد notifyEmployee) */
+  const canSupervisorHandleSupport =
+    role === 'supervisor' ||
+    hasPermission('support.notifyEmployee') ||
+    hasPermission('support.escalateToAdmin') ||
+    hasPermission('support.handleSupervisorRequests');
+  /** إبلاغ الموظف وإغلاق الطلب: ليس من دور المدير (admin) — المشرف أو من لديه إشعار موظف بدون دور مدير */
+  const canDeliverSupportToEmployee =
+    role === 'supervisor' ||
+    hasPermission('support.handleSupervisorRequests') ||
+    (hasPermission('support.notifyEmployee') && role !== 'admin');
   const [activeTab, setActiveTab] = useState('projects');
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [taskForm, setTaskForm] = useState(null);
@@ -151,13 +201,17 @@ export default function AdminDashboard() {
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
   const [pwMsg, setPwMsg] = useState('');
   const [privateComment, setPrivateComment] = useState('');
-  const [commentAttachments, setCommentAttachments] = useState([]);
-  const commentFileRef = useRef(null);
-  const replaceAttachmentRef = useRef(null);
-  const replaceAttachmentTargetRef = useRef(null);
+  const [privateCommentFiles, setPrivateCommentFiles] = useState([]);
+  const privateCommentFileRef = useRef(null);
+  const replaceAttachmentFileRef = useRef(null);
+  const pendingReplaceAttachmentRef = useRef(null);
   const [productBookingForm, setProductBookingForm] = useState(null); // { productId, quantity, startDate, startTime, endDate, endTime }
   const [taskDetailAcknowledged, setTaskDetailAcknowledged] = useState(false);
   const [requestForm, setRequestForm] = useState(null); // { type: 'missing_product'|'product_booked', productId: '' }
+  const [supportNotifyTexts, setSupportNotifyTexts] = useState({});
+  const [supportForwardLoadingId, setSupportForwardLoadingId] = useState(null);
+  const [replaceAttachmentLoadingKey, setReplaceAttachmentLoadingKey] = useState(null);
+  const [superAdminResolutionTexts, setSuperAdminResolutionTexts] = useState({});
   const [taskEmployeeSearch, setTaskEmployeeSearch] = useState('');
   const [taskEmployeeDropdownOpen, setTaskEmployeeDropdownOpen] = useState(false);
   const serviceFileRef = useRef(null);
@@ -165,8 +219,8 @@ export default function AdminDashboard() {
   const virtualEventFileRef = useRef(null);
   const productFileRef = useRef(null);
 
-  // إذا كان التبويب الحالي غير موجود في القائمة (مثلاً إلغاء صلاحية المشاريع)، انتقل لأول تبويب
-  useEffect(() => {
+  // إذا كان التبويب الحالي غير موجود في القائمة (مثلاً إلغاء صلاحية المشاريع)، انتقل لأول تبويب — قبل الرسم لتفادي وميض محتوى غير مسموح
+  useLayoutEffect(() => {
     const tabIds = tabs.map((t) => t.id);
     if (tabIds.length && !tabIds.includes(activeTab)) {
       setActiveTab(tabIds[0]);
@@ -183,17 +237,23 @@ export default function AdminDashboard() {
     }
   }, [user?.id]);
 
-  // عند تحديث أدوار الـ API في السياق: طابق دور المستخدم الحالي بالاسم أو بالمعرّف وحدّث صلاحيات الجلسة
+  // عند تحديث أدوار السياق: ندمج مع صلاحيات الجلسة من السيرفر — لا نستبدلها بقائمة ناقصة من كائن الدور (تسبب اختفاء مفاتيح مثل attachments.upload).
   useEffect(() => {
     if (!user || !roles?.length) return;
     const roleObj = roles.find(
       (r) => r.name === user.role || String(r.id) === String(user.role) || r.id === user.role
     );
     if (!roleObj?.permissions || typeof roleObj.permissions !== 'object') return;
-    const normalized = Object.fromEntries(
-      Object.entries(roleObj.permissions).map(([k, v]) => [k, v === true])
-    );
-    updateProfile({ permissions: normalized });
+    const server = user.permissions && typeof user.permissions === 'object' ? user.permissions : {};
+    const merged = {};
+    for (const key of Object.keys(ALL_PERMISSIONS)) {
+      if (Object.prototype.hasOwnProperty.call(server, key)) {
+        merged[key] = server[key] === true;
+      } else {
+        merged[key] = roleObj.permissions[key] === true;
+      }
+    }
+    updateProfile({ permissions: merged });
   }, [user?.id, user?.role, JSON.stringify((roles || []).map((r) => ({ id: r.id, name: r.name, p: r.permissions })))]);
 
   // تهيئة نموذج الملف الشخصي من بيانات الجلسة الحالية
@@ -216,6 +276,7 @@ export default function AdminDashboard() {
         if (Array.isArray(list) && list.length > 0) setRoles(() => list);
       })
       .catch((err) => {
+        if (silenceClientError(err)) return;
         const msg = err?.data?.message || err?.response?.data?.message;
         if (msg) alert(msg);
       });
@@ -226,6 +287,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     setTaskDetailAcknowledged(false);
     setRequestForm(null);
+    setPrivateComment('');
   }, [selectedBookingId]);
 
   const bookingMap = (bookings || []).reduce((acc, b) => {
@@ -239,16 +301,16 @@ export default function AdminDashboard() {
 
   // معرف الموظف الحالي: من المستخدم أو من قائمة الموظفين (بالاسم) لضمان ظهور الحجوزات
   const currentEmployeeId =
-    role === 'employee'
+    seesOnlyAssignedBookings
       ? (user?.id ??
         (users || []).find(
           (u) => u.role === 'employee' && (String(u.email || '').toLowerCase() === String(user?.email || '').toLowerCase() || String(u.username || '').toLowerCase() === String(user?.username || '').toLowerCase())
         )?.id)
       : null;
 
-  // المشاريع: الموظف يشوف الحجوزات اللي له مهمة معينة فيها فقط
+  // المشاريع: من لا يرى كل الحجوزات يشاهد فقط المشاريع التي لديه فيها مهمة
   const visibleBookings =
-    role === 'employee'
+    seesOnlyAssignedBookings
       ? (bookings || []).filter((b) =>
           (tasks || []).some(
             (t) =>
@@ -260,9 +322,8 @@ export default function AdminDashboard() {
         )
       : (bookings || []);
   const selectedBooking = selectedBookingId ? (bookings || []).find((b) => b.id == selectedBookingId) : null;
-  // الموظف: يشوف مهمته هو فقط — مو أي مهمة للحجز
   const linkedTask = selectedBookingId
-    ? role === 'employee'
+    ? seesOnlyAssignedBookings
       ? (tasks || []).find(
           (t) =>
             t.bookingId == selectedBookingId &&
@@ -272,8 +333,7 @@ export default function AdminDashboard() {
       : (tasks || []).find((t) => t.bookingId == selectedBookingId)
     : null;
   const taskDetailComments = linkedTask ? (taskComments || []).filter((c) => c.taskId === linkedTask.id && c.isPrivate) : [];
-  const taskDetailRequests = linkedTask ? (employeeRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
-  const taskSupervisorRequests = linkedTask ? (supervisorRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
+  const taskDetailSupportRequests = linkedTask ? (supportRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
 
   const handleLogout = () => {
     logout();
@@ -353,8 +413,7 @@ export default function AdminDashboard() {
       }
       setTaskForm(null);
     } catch (err) {
-      const data = err?.response?.data ?? err?.data ?? {};
-      alert(data?.message || (data?.errors && Object.values(data.errors).flat()[0]) || 'فشل حفظ المهمة');
+      alertFromResponse(err, 'فشل حفظ المهمة');
     }
   };
   const updateTaskStatus = async (taskId, status) => {
@@ -376,14 +435,14 @@ export default function AdminDashboard() {
       try {
         await adminApi.deleteTask(id);
       } catch (err) {
-        alert(getApiError(err, 'فشل حذف المهمة'));
+        alertApiError(err, 'فشل حذف المهمة');
         return;
       }
     }
     setTasks((prev) => prev.filter((t) => t.id !== id));
     setProductSelections((prev) => prev.filter((p) => p.taskId !== id));
     setTaskComments((prev) => prev.filter((c) => c.taskId !== id));
-    setEmployeeRequests((prev) => prev.filter((r) => r.taskId !== id));
+    setSupportRequests((prev) => prev.filter((r) => r.taskId !== id));
     if (taskToDelete?.bookingId === selectedBookingId) setSelectedBookingId(null);
     setTaskForm((f) => (f?.id === id ? null : f));
   };
@@ -435,7 +494,7 @@ export default function AdminDashboard() {
 
   const confirmProductBooking = async () => {
     if (!productBookingForm) return;
-    if (!taskDetailAcknowledged) {
+    if (hasPermission('resources.acknowledgment') && !taskDetailAcknowledged) {
       alert('يرجى الإقرار أولاً.');
       return;
     }
@@ -444,12 +503,12 @@ export default function AdminDashboard() {
     const productIdNum = productId && /^\d+$/.test(String(productId)) ? Number(productId) : null;
     if (taskIdNum != null && productIdNum != null) {
       try {
-        const payload = {
-          product_id: productIdNum,
-          quantity: Number(quantity) || 1,
-          start_date: startDate || undefined,
-          end_date: endDate || startDate || undefined,
-        };
+        const qty = Math.max(1, parseInt(String(quantity), 10) || 1);
+        const sd = toDateOnly(startDate);
+        const ed = toDateOnly(endDate || startDate);
+        const payload = { product_id: productIdNum, quantity: qty };
+        if (sd) payload.start_date = sd;
+        if (ed) payload.end_date = ed;
         const created = await adminApi.bookTaskProduct(taskIdNum, payload);
         setProductSelections((prev) => [
           ...prev.filter((s) => !(s.taskId === taskId && s.productId === productId)),
@@ -467,8 +526,7 @@ export default function AdminDashboard() {
         setProductBookingForm(null);
         return;
       } catch (err) {
-        const data = err?.response?.data ?? err?.data ?? {};
-        alert(data?.message || (data?.errors && Object.values(data.errors).flat()[0]) || 'فشل حجز المنتج للمهمة');
+        alertFromResponse(err, 'فشل حجز المنتج للمهمة');
         return;
       }
     }
@@ -492,67 +550,33 @@ export default function AdminDashboard() {
 
   const currentTaskIdForComment = linkedTask?.id;
 
-  const onCommentFileChange = (e) => {
-    const files = Array.from(e.target.files || []);
-    if (!files.length) return;
-    files.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        setCommentAttachments((prev) => [
-          ...prev,
-          { name: file.name, type: file.type, data: ev.target.result, size: file.size },
-        ]);
-      };
-      reader.readAsDataURL(file);
-    });
-    e.target.value = '';
-  };
-
-  const removeCommentAttachment = (idx) => {
-    setCommentAttachments((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const onReplaceAttachmentFile = async (e) => {
-    const file = e.target.files?.[0];
-    const target = replaceAttachmentTargetRef.current;
-    replaceAttachmentTargetRef.current = null;
-    e.target.value = '';
-    if (!file || !target) return;
-    try {
-      const updated = await adminApi.replaceCommentAttachment(target.commentId, target.index, file);
-      const mapped = mapApiComment(updated);
-      setTaskComments((prev) => prev.map((row) => (String(row.id) === mapped.id ? mapped : row)));
-    } catch (err) {
-      alert(getApiError(err, 'فشل استبدال المرفق'));
-    }
-  };
-
   const savePrivateComment = async () => {
-    if (!currentTaskIdForComment || (!privateComment.trim() && commentAttachments.length === 0) || !user?.id) return;
+    if (!currentTaskIdForComment || !user?.id) return;
+    const bodyTrim = privateComment.trim();
+    const files = Array.isArray(privateCommentFiles) ? privateCommentFiles.filter(Boolean) : [];
+    if (!bodyTrim && files.length === 0) return;
+    if (files.length > 0 && !canAttachFilesToPrivateComment) {
+      alert('ليس لديك صلاحية رفع مرفقات الملاحظات');
+      return;
+    }
     const taskIdNum = /^\d+$/.test(String(currentTaskIdForComment)) ? Number(currentTaskIdForComment) : null;
-    if (taskIdNum != null && (privateComment.trim() || commentAttachments.length > 0)) {
+    if (taskIdNum != null) {
+      if (!canUsePrivateCommentBox) return;
       try {
         let created;
-        if (commentAttachments.length > 0) {
-          const fd = new FormData();
-          fd.append('body', privateComment.trim() || '');
-          fd.append('task_id', String(taskIdNum));
-          let appendedFiles = 0;
-          commentAttachments.forEach((att) => {
-            try {
-              fd.append('attachments[]', dataUrlToFile(att.data, att.name));
-              appendedFiles += 1;
-            } catch (_) {
-              /* تخطّ المرفق التالف */
-            }
+        if (canPostEmployeeTaskComment) {
+          created =
+            files.length > 0
+              ? await employeeApi.addTaskComment(taskIdNum, bodyTrim, files)
+              : await employeeApi.addTaskComment(taskIdNum, bodyTrim);
+        } else if (files.length > 0) {
+          created = await adminApi.createCommentWithFiles({
+            task_id: taskIdNum,
+            body: bodyTrim,
+            files,
           });
-          if (appendedFiles === 0) {
-            alert('تعذّر تجهيز الملفات للرفع');
-            return;
-          }
-          created = await adminApi.createCommentWithFiles(fd);
         } else {
-          created = await adminApi.createComment({ body: privateComment.trim(), task_id: taskIdNum });
+          created = await adminApi.createComment({ body: bodyTrim, task_id: taskIdNum });
         }
         const mapped = mapApiComment(created);
         setTaskComments((prev) => [
@@ -560,10 +584,10 @@ export default function AdminDashboard() {
           mapped,
         ]);
         setPrivateComment('');
-        setCommentAttachments([]);
+        setPrivateCommentFiles([]);
+        if (privateCommentFileRef.current) privateCommentFileRef.current.value = '';
       } catch (err) {
-        const data = err?.response?.data ?? err?.data ?? {};
-        alert(data?.message || (data?.errors && Object.values(data.errors).flat()[0]) || 'فشل حفظ الملاحظة');
+        alertFromResponse(err, 'فشل حفظ الملاحظة');
       }
       return;
     }
@@ -573,15 +597,65 @@ export default function AdminDashboard() {
         id: String(Date.now()),
         taskId: currentTaskIdForComment,
         userId: user.id,
-        comment: privateComment.trim(),
-        attachments: commentAttachments,
+        comment: bodyTrim,
+        attachments: [],
         isPrivate: true,
         createdAt: new Date().toISOString(),
         fromServer: false,
       },
     ]);
     setPrivateComment('');
-    setCommentAttachments([]);
+    setPrivateCommentFiles([]);
+    if (privateCommentFileRef.current) privateCommentFileRef.current.value = '';
+  };
+
+  const openReplaceAttachmentPicker = (commentId, attIndex) => {
+    if (!canReplaceCommentAttachments || replaceAttachmentLoadingKey) return;
+    pendingReplaceAttachmentRef.current = { commentId: String(commentId), attIndex };
+    replaceAttachmentFileRef.current?.click();
+  };
+
+  const onReplaceAttachmentFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const pending = pendingReplaceAttachmentRef.current;
+    pendingReplaceAttachmentRef.current = null;
+    if (!file || !pending || !currentTaskIdForComment) return;
+    const { commentId, attIndex } = pending;
+    const taskIdNum = /^\d+$/.test(String(currentTaskIdForComment)) ? Number(currentTaskIdForComment) : null;
+    if (taskIdNum == null || !/^\d+$/.test(String(commentId))) return;
+    const loadKey = `${commentId}-${attIndex}`;
+    setReplaceAttachmentLoadingKey(loadKey);
+    try {
+      let raw;
+      if (canPostAdminTaskComment) {
+        raw = await adminApi.replaceCommentAttachment(Number(commentId), attIndex, file);
+      } else if (canPostEmployeeTaskComment) {
+        raw = await employeeApi.replaceTaskCommentAttachment(taskIdNum, Number(commentId), attIndex, file);
+      } else {
+        alert('لا يوجد مسار مسموح لاستبدال المرفق لهذا الحساب.');
+        return;
+      }
+      const mapped = mapApiComment(raw);
+      setTaskComments((prev) => prev.map((c) => (c.id === String(commentId) ? mapped : c)));
+    } catch (err) {
+      alertFromResponse(err, 'فشل استبدال المرفق');
+    } finally {
+      setReplaceAttachmentLoadingKey(null);
+    }
+  };
+
+  const patchSupportInState = (apiJson) => {
+    const raw = apiJson?.support_request ?? apiJson;
+    if (!raw || raw.id == null) return;
+    const mapped = mapApiSupportRequest(raw);
+    setSupportRequests((prev) => {
+      const idx = prev.findIndex((r) => String(r.id) === String(mapped.id));
+      if (idx === -1) return [...prev, mapped];
+      const next = [...prev];
+      next[idx] = mapped;
+      return next;
+    });
   };
 
   const createRequestForSupervisor = async (type, productId, productText) => {
@@ -603,22 +677,24 @@ export default function AdminDashboard() {
       ? `المنتج غير موجود في القائمة: ${productName}`
       : `المنتج محجوز في التاريخ المطلوب: ${productName}`;
 
-    // أضف الطلب محلياً فوراً لتجربة سريعة
-    setEmployeeRequests((prev) => [
+    setSupportRequests((prev) => [
       ...prev,
       {
         id: localId,
-        taskId: currentTaskIdForComment,
+        taskId: String(currentTaskIdForComment),
         type,
         productId: resolvedProductId,
         productName,
+        title: '',
         message,
+        workflowStatus: 'pending_supervisor',
         status: 'pending',
+        eventHeadline: selectedBooking?.subject || selectedBooking?.name || '',
+        eventSubtitle: linkedTask?.name || '',
         createdAt: new Date().toISOString(),
       },
     ]);
 
-    // أرسل طلب الدعم إلى الـ API: أدمن يرسل نيابة عن موظف، أو موظف يرسل بنفسه
     const taskIdNum = /^\d+$/.test(String(currentTaskIdForComment)) ? Number(currentTaskIdForComment) : null;
     const productIdNum = resolvedProductId && /^\d+$/.test(String(resolvedProductId)) ? Number(resolvedProductId) : null;
     const title = type === 'missing_product'
@@ -633,7 +709,7 @@ export default function AdminDashboard() {
     };
     try {
       let created;
-      if (role === 'super_admin' || role === 'admin' || role === 'supervisor') {
+      if (hasPermission('tasks.edit') || role === 'super_admin' || role === 'admin' || role === 'supervisor') {
         const employeeId = linkedTask?.assignedEmployeeId && /^\d+$/.test(String(linkedTask.assignedEmployeeId))
           ? Number(linkedTask.assignedEmployeeId)
           : user?.id;
@@ -646,111 +722,155 @@ export default function AdminDashboard() {
         created = await employeeApi.createSupportRequest(payload);
       }
       if (created) {
-        setEmployeeRequests((prev) =>
-          prev.map((r) => (r.id === localId ? { ...r, id: String(created.id), supportRequestId: created.id } : r))
-        );
+        setSupportRequests((prev) => prev.map((r) => (r.id === localId ? mapApiSupportRequest(created) : r)));
       }
+      await refreshFromAPI?.();
     } catch (err) {
-      const data = err?.response?.data ?? err?.data ?? {};
-      alert(data?.message || (data?.errors && Object.values(data.errors).flat()[0]) || 'فشل إرسال طلب الدعم');
+      alertFromResponse(err, 'فشل إرسال طلب الدعم');
+      setSupportRequests((prev) => prev.filter((r) => r.id !== localId));
     }
 
     setRequestForm(null);
   };
 
-  // المشرف يصعّد طلب الموظف إلى المدير
-  const supervisorEscalateToAdmin = async (empRequest) => {
-    if (!linkedTask) return;
-    const supportId = empRequest.supportRequestId ?? empRequest.id;
-    const product = (resources || []).find((p) => p.id === empRequest.productId);
-    const productName = product?.name || empRequest.productName || empRequest.message;
-    setEmployeeRequests((prev) =>
-      prev.map((r) => (r.id === empRequest.id ? { ...r, status: 'in_progress' } : r))
-    );
-    setSupervisorRequests((prev) =>
-      prev.some((r) => r.id === String(supportId))
-        ? prev.map((r) => (r.id === String(supportId) ? { ...r, status: 'in_progress' } : r))
-        : [
-            ...prev,
-            {
-              id: String(supportId),
-              employeeRequestId: empRequest.id,
-              taskId: linkedTask.id,
-              type: empRequest.type,
-              productId: empRequest.productId || null,
-              productName,
-              message: empRequest.message,
-              status: 'in_progress',
-              supervisorId: user?.id,
-              createdAt: empRequest.createdAt || new Date().toISOString(),
-              resolvedAt: null,
-            },
-          ]
-    );
-    try {
-      if (role === 'supervisor') {
-        await supervisorApi.updateSupportRequest(Number(supportId), { status: 'in_progress' });
-      } else {
-        await adminApi.updateSupportRequest(Number(supportId), { status: 'in_progress' });
-      }
-    } catch (_) {}
-  };
+  /** إرسال الطلب للمدير: يمكن عبر /admin إن وُجد tasks.edit؛ إشعار الموظف يمرّ دائماً بـ /supervisor */
+  const putSupervisorForwardToAdmin = (id, data) =>
+    hasPermission('tasks.edit')
+      ? adminApi.updateSupportRequest(id, data)
+      : supervisorApi.updateSupportRequest(id, data);
 
-  // المدير: تم التوفير أو إلغاء الحجز
-  const adminResolveSupRequest = async (supReqId, resolution = 'resolved') => {
-    setSupervisorRequests((prev) =>
-      prev.map((r) =>
-        r.id === supReqId ? { ...r, status: resolution, resolvedAt: new Date().toISOString() } : r
-      )
-    );
-    setEmployeeRequests((prev) =>
-      prev.map((r) => (r.id === supReqId ? { ...r, status: resolution, resolvedAt: new Date().toISOString() } : r))
-    );
+  const supervisorForwardToAdminFlow = async (sr) => {
     try {
-      await adminApi.updateSupportRequest(Number(supReqId), { status: resolution === 'cancelled' ? 'closed' : resolution });
-    } catch (_) {}
-  };
-
-  // المشرف يُشعر الموظف بالتوفير
-  const supervisorNotifyEmployee = async (empRequestId, newStatus = 'resolved') => {
-    setEmployeeRequests((prev) =>
-      prev.map((r) => (r.id === empRequestId ? { ...r, status: newStatus } : r))
-    );
-    setSupervisorRequests((prev) =>
-      prev.map((r) => (r.id === empRequestId ? { ...r, status: newStatus } : r))
-    );
-    try {
-      if (role === 'supervisor') {
-        await supervisorApi.updateSupportRequest(Number(empRequestId), { status: newStatus });
-      } else {
-        await adminApi.updateSupportRequest(Number(empRequestId), { status: newStatus });
-      }
-    } catch (_) {}
-  };
-
-  // المشرف يلغي الحجز الفعلي ويشعر الموظف
-  const supervisorCancelBookingAndNotify = async (empRequestId) => {
-    if (selectedBookingId) {
-      setBookings((prev) =>
-        prev.map((b) => (b.id == selectedBookingId ? { ...b, status: 'cancelled' } : b))
-      );
-      try {
-        await adminApi.updateBooking(selectedBookingId, { status: 'cancelled' });
-      } catch (_) {}
+      const res = await putSupervisorForwardToAdmin(Number(sr.id), { action: 'forward_to_admin' });
+      patchSupportInState(res);
+      await refreshFromAPI?.();
+    } catch (err) {
+      alertFromResponse(err, 'تعذّر إرسال الطلب للمدير');
     }
-    setEmployeeRequests((prev) =>
-      prev.map((r) => (r.id === empRequestId ? { ...r, status: 'closed' } : r))
-    );
-    setSupervisorRequests((prev) =>
-      prev.map((r) => (r.id === empRequestId ? { ...r, status: 'closed' } : r))
-    );
+  };
+
+  const adminEscalateToSuperAdmin = async (sr) => {
+    const msg = typeof window !== 'undefined' ? window.prompt('ملاحظة للمدير العام (اختياري):', '') : '';
     try {
-      if (role === 'supervisor') {
-        await supervisorApi.updateSupportRequest(Number(empRequestId), { status: 'closed' });
-      } else {
-        await adminApi.updateSupportRequest(Number(empRequestId), { status: 'closed' });
-      }
-    } catch (_) {}
+      const res = await adminApi.updateSupportRequest(Number(sr.id), {
+        action: 'escalate_super_admin',
+        message: msg || undefined,
+      });
+      patchSupportInState(res);
+      await refreshFromAPI?.();
+    } catch (err) {
+      alertFromResponse(err, 'تعذّر التصعيد للمدير العام');
+    }
+  };
+
+  const adminRecordSupportDecision = async (sr, decision) => {
+    const msg = typeof window !== 'undefined' ? window.prompt('تفاصيل القرار (يُحفظ عند المدير؛ التسليم للمشرف بزر منفصل):', '') : '';
+    try {
+      const res = await adminApi.updateSupportRequest(Number(sr.id), {
+        action: 'record_decision',
+        admin_decision: decision,
+        message: msg || undefined,
+      });
+      patchSupportInState(res);
+      await refreshFromAPI?.();
+    } catch (err) {
+      alertFromResponse(err, 'تعذّر حفظ القرار');
+    }
+  };
+
+  const adminForwardDecisionToSupervisor = async (sr) => {
+    if (sr.workflowStatus !== 'pending_admin') {
+      alert(
+        'تسليم النتيجة للمشرف يكون فقط عندما يكون الطلب «عند المدير». إن ظهر لك أن دور المدير انتهى، فالطلب عند المشرف — سجّل دخولك كمشرف لإبلاغ الموظف وإغلاق الطلب، ولا حاجة لضغط التسليم مرة أخرى.'
+      );
+      return;
+    }
+    if (!sr.adminDecision) {
+      alert('سجّل قرار المدير أولاً (توفير المنتج أو إلغاء الحجز) ثم اضغط تسليم للمشرف.');
+      return;
+    }
+    const idKey = String(sr.id);
+    if (supportForwardLoadingId === idKey) return;
+    setSupportForwardLoadingId(idKey);
+    try {
+      const res = await adminApi.updateSupportRequest(Number(sr.id), { action: 'forward_decision_to_supervisor' });
+      patchSupportInState(res);
+      await refreshFromAPI?.();
+    } catch (err) {
+      alertFromResponse(err, 'تعذّر تسليم الطلب للمشرف');
+    } finally {
+      setSupportForwardLoadingId(null);
+    }
+  };
+
+  const superAdminRecordResolution = async (sr) => {
+    const text = String(superAdminResolutionTexts[sr.id] ?? sr.superAdminMessage ?? '').trim();
+    if (!text) {
+      alert('اكتب قرار المدير العام في المربع ثم اضغط حفظ القرار.');
+      return;
+    }
+    try {
+      const res = await superAdminApi.updateSupportRequest(Number(sr.id), {
+        action: 'record_resolution',
+        message: text,
+      });
+      patchSupportInState(res);
+      await refreshFromAPI?.();
+    } catch (err) {
+      alertFromResponse(err, 'تعذّر حفظ قرار المدير العام');
+    }
+  };
+
+  const superAdminForwardToSupervisor = async (sr) => {
+    if (sr.workflowStatus !== 'pending_super_admin') {
+      alert('تسليم قرار المدير العام للمشرف متاح فقط أثناء وجود الطلب عند المدير العام.');
+      return;
+    }
+    const idKey = String(sr.id);
+    if (supportForwardLoadingId === idKey) return;
+    setSupportForwardLoadingId(idKey);
+    try {
+      const res = await superAdminApi.updateSupportRequest(Number(sr.id), { action: 'forward_to_supervisor' });
+      patchSupportInState(res);
+      await refreshFromAPI?.();
+    } catch (err) {
+      alertFromResponse(err, 'تعذّر تسليم الطلب للمشرف');
+    } finally {
+      setSupportForwardLoadingId(null);
+    }
+  };
+
+  const supervisorSaveEmployeeMessage = async (sr) => {
+    const text = supportNotifyTexts[sr.id] ?? '';
+    try {
+      const res = await supervisorApi.updateSupportRequest(Number(sr.id), {
+        action: 'save_employee_message',
+        message: text,
+      });
+      patchSupportInState(res);
+      await refreshFromAPI?.();
+    } catch (err) {
+      alertFromResponse(err, 'تعذّر حفظ الرسالة');
+    }
+  };
+
+  const supervisorCloseRequestFlow = async (sr) => {
+    const text = supportNotifyTexts[sr.id] ?? '';
+    try {
+      const res = await supervisorApi.updateSupportRequest(Number(sr.id), {
+        action: 'close_request',
+        message: text.trim() || undefined,
+      });
+      patchSupportInState(res);
+      setSupportNotifyTexts((t) => {
+        const n = { ...t };
+        delete n[sr.id];
+        return n;
+      });
+      await refreshFromAPI?.();
+    } catch (err) {
+      alertFromResponse(err, 'تعذّر إغلاق الطلب');
+    }
   };
 
   // Bookings
@@ -759,7 +879,7 @@ export default function AdminDashboard() {
     try {
       await adminApi.updateBooking(id, { status });
     } catch (err) {
-      alert(getApiError(err, 'فشل تحديث حالة المشروع'));
+      alertApiError(err, 'فشل تحديث حالة المشروع');
     }
   };
   const addBooking = () => {
@@ -784,6 +904,7 @@ export default function AdminDashboard() {
       email:          isEmail ? contact : null,
       event_type:     bookingForm.subject?.trim() || null,
       preferred_date: bookingForm.dateFrom || null,
+      end_date:       bookingForm.dateTo || null,
       time:           bookingForm.time?.trim() || null,
       message:        bookingForm.message?.trim() || null,
       status:         bookingForm.status || 'pending',
@@ -794,7 +915,7 @@ export default function AdminDashboard() {
       try {
         await adminApi.updateBooking(bookingForm.id, apiPayload);
       } catch (err) {
-        alert(getApiError(err, 'فشل تحديث المشروع'));
+        alertApiError(err, 'فشل تحديث المشروع');
         return;
       }
     } else {
@@ -804,6 +925,7 @@ export default function AdminDashboard() {
         const created = await adminApi.createBooking(apiPayload);
         newId = String(created?.id ?? created?.data?.id ?? newId);
       } catch (err) {
+        if (silenceClientError(err)) return;
         const data = err?.response?.data ?? err?.data ?? {};
         const msg = data?.message;
         const errors = data?.errors;
@@ -829,7 +951,7 @@ export default function AdminDashboard() {
     try {
       await adminApi.deleteBooking(id);
     } catch (err) {
-      alert(getApiError(err, 'فشل حذف المشروع'));
+      alertApiError(err, 'فشل حذف المشروع');
     }
   };
 
@@ -848,7 +970,7 @@ export default function AdminDashboard() {
       try {
         await adminApi.updateService(serviceForm.id, apiPayload);
       } catch (err) {
-        alert(getApiError(err, 'فشل حفظ الخدمة'));
+        alertApiError(err, 'فشل حفظ الخدمة');
         return;
       }
     } else {
@@ -857,7 +979,7 @@ export default function AdminDashboard() {
         const created = await adminApi.createService(apiPayload);
         newId = created?.id || newId;
       } catch (err) {
-        alert(getApiError(err, 'فشل إضافة الخدمة'));
+        alertApiError(err, 'فشل إضافة الخدمة');
         return;
       }
       setServices((prev) => [...prev, { id: newId, ...frontPayload }]);
@@ -870,7 +992,7 @@ export default function AdminDashboard() {
     try {
       await adminApi.deleteService(id);
     } catch (err) {
-      alert(getApiError(err, 'فشل حذف الخدمة'));
+      alertApiError(err, 'فشل حذف الخدمة');
     }
   };
   const onServiceImageChange = async (e) => {
@@ -923,6 +1045,10 @@ export default function AdminDashboard() {
         ]);
       }
     } catch (err) {
+      if (silenceClientError(err)) {
+        setVirtualEventForm(null);
+        return;
+      }
       console.error(err);
       const msg = err?.data?.message || (err?.data?.errors ? JSON.stringify(err.data.errors) : '') || 'فشل رفع الصورة';
       alert(msg);
@@ -940,6 +1066,7 @@ export default function AdminDashboard() {
         setVirtualEventsItems((prev) => prev.filter((x) => x.id !== id));
         return;
       }
+      if (silenceClientError(err)) return;
       console.error(err);
       const msg = err?.data?.message || (err?.data?.errors ? JSON.stringify(err.data.errors) : '') || 'فشل حذف الصورة';
       alert(msg);
@@ -970,7 +1097,7 @@ export default function AdminDashboard() {
       try {
         await adminApi.updateBlog(articleForm.id, apiPayload);
       } catch (err) {
-        alert(getApiError(err, 'فشل حفظ المقال'));
+        alertApiError(err, 'فشل حفظ المقال');
         return;
       }
     } else {
@@ -979,7 +1106,7 @@ export default function AdminDashboard() {
         const created = await adminApi.createBlog(apiPayload);
         newId = created?.id || newId;
       } catch (err) {
-        alert(getApiError(err, 'فشل إضافة المقال'));
+        alertApiError(err, 'فشل إضافة المقال');
         return;
       }
       setArticles((prev) => [...prev, { id: newId, ...frontPayload }]);
@@ -992,7 +1119,7 @@ export default function AdminDashboard() {
     try {
       await adminApi.deleteBlog(id);
     } catch (err) {
-      alert(getApiError(err, 'فشل حذف المقال'));
+      alertApiError(err, 'فشل حذف المقال');
     }
   };
   const onArticleImageChange = async (e) => {
@@ -1017,7 +1144,7 @@ export default function AdminDashboard() {
       try {
         await adminApi.updateDepartment(departmentForm.id, { name: departmentForm.name });
       } catch (err) {
-        alert(getApiError(err, 'فشل حفظ القسم'));
+        alertApiError(err, 'فشل حفظ القسم');
         return;
       }
     } else {
@@ -1026,7 +1153,7 @@ export default function AdminDashboard() {
         const created = await adminApi.createDepartment({ name: departmentForm.name });
         newId = String(created?.id || newId);
       } catch (err) {
-        alert(getApiError(err, 'فشل إضافة القسم'));
+        alertApiError(err, 'فشل إضافة القسم');
         return;
       }
       setDepartments((prev) => [...prev, { id: newId, name: departmentForm.name }]);
@@ -1040,7 +1167,7 @@ export default function AdminDashboard() {
     try {
       await adminApi.deleteDepartment(id);
     } catch (err) {
-      alert(getApiError(err, 'فشل حذف القسم'));
+      alertApiError(err, 'فشل حذف القسم');
     }
   };
 
@@ -1057,7 +1184,7 @@ export default function AdminDashboard() {
       try {
         await adminApi.updateProduct(productForm.id, apiPayload);
       } catch (err) {
-        alert(getApiError(err, 'فشل حفظ المنتج'));
+        alertApiError(err, 'فشل حفظ المنتج');
         return;
       }
     } else {
@@ -1066,7 +1193,7 @@ export default function AdminDashboard() {
         const created = await adminApi.createProduct(apiPayload);
         newId = String(created?.id || newId);
       } catch (err) {
-        alert(getApiError(err, 'فشل إضافة المنتج'));
+        alertApiError(err, 'فشل إضافة المنتج');
         return;
       }
       setResources((prev) => [...prev, { id: newId, ...frontPayload }]);
@@ -1080,7 +1207,7 @@ export default function AdminDashboard() {
     try {
       await adminApi.deleteProduct(id);
     } catch (err) {
-      alert(getApiError(err, 'فشل حذف المنتج'));
+      alertApiError(err, 'فشل حذف المنتج');
     }
   };
   const onProductImageChange = async (e) => {
@@ -1160,6 +1287,7 @@ export default function AdminDashboard() {
       try {
         await adminApi.updateEmployee(userForm.id, updateData);
       } catch (err) {
+        if (silenceClientError(err)) return;
         const msg = firstFieldError(err?.data?.errors, 'email') || err?.data?.message || '';
         if (msg) {
           alert(
@@ -1174,9 +1302,9 @@ export default function AdminDashboard() {
         try {
           await adminApi.updateUserRole(userForm.id, userForm.role);
         } catch (roleErr) {
-          alert(
-            getApiError(roleErr, 'تم حفظ بيانات الموظف لكن فشل تحديث الدور (يحتاج صلاحية مدير عام).'),
-          );
+          if (!silenceClientError(roleErr)) {
+            alert(getApiError(roleErr, 'تم حفظ بيانات الموظف لكن فشل تحديث الدور (يحتاج صلاحية مدير عام).'));
+          }
         }
       }
     } else {
@@ -1186,6 +1314,7 @@ export default function AdminDashboard() {
         const created = await adminApi.createEmployee({ ...apiPayload, password: userForm.password.trim() });
         newId = String(created?.id || newId);
       } catch (err) {
+        if (silenceClientError(err)) return;
         const errors = err?.data?.errors || {};
         const emailErr = firstFieldError(errors, 'email');
         const passErr = firstFieldError(errors, 'password');
@@ -1212,12 +1341,14 @@ export default function AdminDashboard() {
         try {
           await adminApi.updateUserRole(newId, userForm.role);
         } catch (roleErr) {
-          alert(
-            getApiError(
-              roleErr,
-              'تم إنشاء الموظف لكن فشل تعيين الدور (يحتاج صلاحية مدير عام). يمكنك تعديل الدور لاحقاً.',
-            ),
-          );
+          if (!silenceClientError(roleErr)) {
+            alert(
+              getApiError(
+                roleErr,
+                'تم إنشاء الموظف لكن فشل تعيين الدور (يحتاج صلاحية مدير عام). يمكنك تعديل الدور لاحقاً.',
+              ),
+            );
+          }
         }
       }
       setUsers((prev) => [...prev, { id: newId, ...frontPayload, password: userForm.password }]);
@@ -1231,7 +1362,7 @@ export default function AdminDashboard() {
     try {
       await adminApi.deleteEmployee(id);
     } catch (err) {
-      alert(getApiError(err, 'فشل حذف الموظف'));
+      alertApiError(err, 'فشل حذف الموظف');
     }
   };
 
@@ -1261,16 +1392,17 @@ export default function AdminDashboard() {
     try {
       if (isExistingId) {
         const updated = await adminApi.updateRole(roleForm.id, payload);
-        setRoles((prev) => prev.map((r) => (r.id === String(roleForm.id) ? { ...updated } : r)));
+        setRoles((prev) => prev.map((r) => (sameRoleId(r.id, roleForm.id) ? { ...updated } : r)));
+        if (updated?.name === user?.role || String(updated?.id) === String(user?.role)) {
+          await refreshPermissions();
+        }
       } else {
         const created = await adminApi.createRole(payload);
         setRoles((prev) => [...prev, created]);
       }
       setRoleForm(null);
     } catch (err) {
-      const data = err?.response?.data ?? err?.data ?? {};
-      const msg = data?.message || (data?.errors && Object.values(data.errors).flat()[0]) || 'فشل حفظ الدور';
-      alert(msg);
+      alertFromResponse(err, 'فشل حفظ الدور');
     }
   };
   const deleteRole = async (id) => {
@@ -1281,17 +1413,17 @@ export default function AdminDashboard() {
       try {
         await adminApi.deleteRole(id);
       } catch (err) {
-        alert(getApiError(err, 'فشل حذف الدور'));
+        alertApiError(err, 'فشل حذف الدور');
         return;
       }
     }
-    setRoles((prev) => prev.filter((r) => r.id !== id));
-    if (permissionsPanel === id) setPermissionsPanel(null);
+    setRoles((prev) => prev.filter((r) => !sameRoleId(r.id, id)));
+    if (sameRoleId(permissionsPanel, id)) setPermissionsPanel(null);
   };
   const toggleRolePermission = (roleId, permKey) => {
     setRoles((prev) =>
       prev.map((r) =>
-        r.id === roleId
+        sameRoleId(r.id, roleId)
           ? { ...r, permissions: { ...r.permissions, [permKey]: !r.permissions[permKey] } }
           : r
       )
@@ -1300,7 +1432,7 @@ export default function AdminDashboard() {
   const setAllGroupPermissions = (roleId, keys, value) => {
     setRoles((prev) =>
       prev.map((r) => {
-        if (r.id !== roleId) return r;
+        if (!sameRoleId(r.id, roleId)) return r;
         const updated = { ...r.permissions };
         keys.forEach((k) => { updated[k] = value; });
         return { ...r, permissions: updated };
@@ -1308,16 +1440,40 @@ export default function AdminDashboard() {
     );
   };
   const saveRolePermissions = async (roleId) => {
-    const r = (roles || []).find((x) => x.id === roleId);
-    if (!r || !/^\d+$/.test(String(roleId))) return;
+    const r = (roles || []).find((x) => sameRoleId(x.id, roleId));
+    if (!r) {
+      alert('تعذّر العثور على الدور في القائمة.');
+      return;
+    }
+    if (!/^\d+$/.test(String(roleId))) {
+      alert('حفظ الصلاحيات يعمل فقط للأدوار المسجّلة في الخادم (معرّف رقمي). أنشئ الدور من الخادم أو حدّث الصفحة.');
+      return;
+    }
+    const tok = getToken();
+    if (!tok?.token?.trim()) {
+      alert(
+        import.meta.env.DEV
+          ? 'لا يوجد توكن JWT في المتصفح. عند فشل تسجيل الدخول عبر الخادم (أو دخول وضع التطوير بدون API) يُمسح التوكن بينما تبقى جلستك ظاهرة — لذلك يظهر هذا التنبيه.\n\n' +
+            '• لتطبيق الصلاحيات على السيرفر: شغّل الباكند وسجّل الدخول بنجاح من شاشة الدخول.\n' +
+            '• تغييرات المربعات تُحفظ محلياً في الجهاز مع التنقل (IndexedDB) حتى بدون توكن.'
+          : 'لا يوجد توكن أو انتهت الجلسة. سجّل الدخول مرة أخرى ثم اضغط «حفظ الصلاحيات».'
+      );
+      return;
+    }
     try {
       const updated = await adminApi.updateRole(roleId, { permissions: r.permissions || {} });
-      setRoles((prev) => prev.map((x) => (x.id === String(roleId) ? { ...updated } : x)));
+      setRoles((prev) => prev.map((x) => (sameRoleId(x.id, roleId) ? { ...updated } : x)));
       setRolePermissionsMsg('تم حفظ الصلاحيات لهذا الدور.');
       setTimeout(() => setRolePermissionsMsg(''), 2500);
+      const editedRole = (roles || []).find((x) => String(x.id) === String(roleId));
+      if (
+        editedRole &&
+        (editedRole.name === user?.role || String(editedRole.id) === String(user?.role))
+      ) {
+        await refreshPermissions();
+      }
     } catch (err) {
-      const data = err?.response?.data ?? err?.data ?? {};
-      alert(data?.message || 'فشل حفظ الصلاحيات');
+      alertFromResponse(err, 'فشل حفظ الصلاحيات');
     }
   };
 
@@ -1397,14 +1553,20 @@ export default function AdminDashboard() {
       </aside>
 
       <main className={styles.main}>
+        {devSessionWithoutApiToken && (
+          <div className={styles.devApiBanner} role="status">
+            <strong>تنبيه التطوير:</strong> أنت مسجّل دخولاً محلياً بدون JWT من السيرفر. أي حفظ عبر الـ API سيعرض رسالة خطأ —
+            شغّل الباكند ثم <strong>سجّل خروج</strong> و<strong>دخول</strong> من جديد بحساب حقيقي ليُخزَّن التوكن في المتصفح.
+          </div>
+        )}
         {/* --- المشاريع (قائمة الحجوزات) --- */}
-        {activeTab === 'projects' && (
+        {activeTab === 'projects' && hasPermission('bookings.view') && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>مشاريع</h3>
-            {role === 'employee' && (
+            {seesOnlyAssignedBookings && (
               <p className={styles.sectionHint}>عرض الحجوزات التي لديك مهمة معينة فيها فقط.</p>
             )}
-            {!bookingForm && (hasPermission('bookings.add') || role === 'super_admin') && (
+            {!bookingForm && hasPermission('bookings.add') && (
               <button type="button" className={styles.addBtn} onClick={addBooking}>+ إضافة مشروع جديد</button>
             )}
             {bookingForm ? (
@@ -1475,9 +1637,18 @@ export default function AdminDashboard() {
                 </label>
                 <label className={styles.field}>
                   <span>الحالة</span>
-                  <select className={styles.select} value={bookingForm.status} onChange={(e) => setBookingForm((f) => ({ ...f, status: e.target.value }))}>
-                    {STATUS_OPTIONS_BOOKING.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
+                  {hasPermission('bookings.changeStatus') ? (
+                    <select className={styles.select} value={bookingForm.status} onChange={(e) => setBookingForm((f) => ({ ...f, status: e.target.value }))}>
+                      {STATUS_OPTIONS_BOOKING.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      readOnly
+                      className={styles.inputReadOnly}
+                      value={STATUS_OPTIONS_BOOKING.find((o) => o.value === bookingForm.status)?.label || bookingForm.status || '—'}
+                    />
+                  )}
                 </label>
                 <label className={styles.field}>
                   <span>ملاحظات / رسالة</span>
@@ -1795,15 +1966,24 @@ export default function AdminDashboard() {
                   </label>
                   <label className={styles.field}>
                     <span>الحالة</span>
-                    <select
-                      className={styles.select}
-                      value={taskForm.status}
-                      onChange={(e) => setTaskForm((f) => ({ ...f, status: e.target.value }))}
-                    >
-                      {Object.entries(TASK_STATUS_LABELS).map(([val, label]) => (
-                        <option key={val} value={val}>{label}</option>
-                      ))}
-                    </select>
+                    {hasPermission('tasks.changeStatus') ? (
+                      <select
+                        className={styles.select}
+                        value={taskForm.status}
+                        onChange={(e) => setTaskForm((f) => ({ ...f, status: e.target.value }))}
+                      >
+                        {Object.entries(TASK_STATUS_LABELS).map(([val, label]) => (
+                          <option key={val} value={val}>{label}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        readOnly
+                        className={styles.inputReadOnly}
+                        value={TASK_STATUS_LABELS[taskForm.status] || taskForm.status || '—'}
+                      />
+                    )}
                   </label>
                 </div>
                 <div className={styles.formActions}>
@@ -1861,7 +2041,7 @@ export default function AdminDashboard() {
                     </tbody>
                   </table>
                 </div>
-                {visibleBookings.length === 0 && <p className={styles.empty}>{role === 'employee' ? 'لا توجد حجوزات معينة لك.' : 'لا توجد حجوزات.'}</p>}
+                {visibleBookings.length === 0 && <p className={styles.empty}>{seesOnlyAssignedBookings ? 'لا توجد حجوزات معينة لك.' : 'لا توجد حجوزات.'}</p>}
 
                 {/* عند النقر على المشروع: تفاصيل المشروع ثم جدول إدارة المهام ثم جدول المنتجات وحجز الموارد */}
                 {selectedBooking && (
@@ -1940,9 +2120,11 @@ export default function AdminDashboard() {
                     </div>
 
                     <div className={styles.detailBlock}>
-                    <h5 className={styles.subSectionTitle}>٢. جدول المنتجات وحجز الموارد</h5>
                     {linkedTask ? (
                       <>
+                        {hasPermission('resources.viewTable') && (
+                        <>
+                        <h5 className={styles.subSectionTitle}>٢. جدول المنتجات وحجز الموارد</h5>
                         {!linkedTask.startDate && <p className={styles.empty}>حدد تاريخ البدء للمهمة أولاً لعرض حالة المنتجات.</p>}
                         {linkedTask.startDate && (
                           <>
@@ -1964,9 +2146,9 @@ export default function AdminDashboard() {
                                     className={`${styles.productCard} ${isSelected ? styles.productCardSelected : ''} ${isDisabled ? styles.productCardDisabled : ''}`}
                                     onClick={(e) => {
                                       if (e.target.closest('button')) return;
-                                      if (canEditProductSelection && !isDisabled) openProductBookingForm(linkedTask.id, prod.id, linkedTask);
+                                      if (canBookResources && !isDisabled) openProductBookingForm(linkedTask.id, prod.id, linkedTask);
                                     }}
-                                    onKeyDown={(e) => { if (e.key === 'Enter' && canEditProductSelection && !isDisabled) openProductBookingForm(linkedTask.id, prod.id, linkedTask); }}
+                                    onKeyDown={(e) => { if (e.key === 'Enter' && canBookResources && !isDisabled) openProductBookingForm(linkedTask.id, prod.id, linkedTask); }}
                                   >
                                     {prod.image && (
                                       <div className={styles.productCardImageWrap}>
@@ -1982,7 +2164,7 @@ export default function AdminDashboard() {
                                         </div>
                                       )}
                                     </div>
-                                    {canEditProductSelection && (
+                                    {canBookResources && (
                                       <button
                                         type="button"
                                         className={isSelected ? styles.productCardUnbook : styles.productCardBook}
@@ -2071,7 +2253,7 @@ export default function AdminDashboard() {
                                   </DateTimeClickWrap>
                                 </label>
                               </div>
-                              {canEditProductSelection && (
+                              {canBookResources && canAckResourceHandover && (
                                 <div className={styles.productBookingAcknowledge}>
                                   <p className={styles.acknowledgeText}>
                                     أقر بأنني سأحافظ على المعدات والمنتجات المستلمة أو التي سوف أستلمها قريباً، وأستخدمها بالشكل الصحيح، وأستعيدها في التاريخ والوقت المحددين دون تأخير. وأتحمل مسؤولية أي تلف أو فقدان يلحق بها بسبب إهمالي أو سوء الاستخدام.
@@ -2094,15 +2276,24 @@ export default function AdminDashboard() {
                           ); })()}
                           </>
                         )}
+                        </>
+                        )}
 
+                        {(taskDetailComments.length > 0 || canUsePrivateCommentBox || hasPermission('tasks.edit')) && (
+                        <>
                         <h6 className={styles.subSectionTitle}>صندوق ملاحظات خاص</h6>
+                        {canReplaceCommentAttachments && (
+                          <p className={styles.sectionHint} style={{ marginTop: '-0.35rem', marginBottom: '0.75rem' }}>
+                            من لديه صلاحية الاستبدال يمكنه تحميل المرفق، تعديله خارج النظام، ثم الضغط «استبدال الملف» لرفع النسخة الجديدة في نفس الموضع (للمصمم/بقية الفريق).
+                          </p>
+                        )}
                         <div className={styles.commentBox}>
                           <input
-                            ref={replaceAttachmentRef}
+                            ref={replaceAttachmentFileRef}
                             type="file"
-                            className={styles.hiddenInput}
-                            aria-hidden
-                            onChange={onReplaceAttachmentFile}
+                            className={styles.hiddenFileInput}
+                            aria-label="اختيار ملف لاستبدال مرفق موجود"
+                            onChange={onReplaceAttachmentFileChange}
                           />
                           {taskDetailComments.length > 0 ? (
                             <div className={styles.commentFeed}>
@@ -2119,7 +2310,6 @@ export default function AdminDashboard() {
                                         const href = att.url || att.data;
                                         const mime = att.type || '';
                                         const isImg = mime.startsWith('image/') && href;
-                                        const canReplace = hasPermission('attachments.edit') && c.fromServer === true;
                                         return (
                                           <div key={`${c.id}-att-${i}`} className={styles.commentAttachRow}>
                                             {isImg ? (
@@ -2135,16 +2325,14 @@ export default function AdminDashboard() {
                                                   تحميل
                                                 </a>
                                               ) : null}
-                                              {canReplace ? (
+                                              {canReplaceCommentAttachments && /^\d+$/.test(String(c.id)) ? (
                                                 <button
                                                   type="button"
                                                   className={styles.commentAttachActionBtn}
-                                                  onClick={() => {
-                                                    replaceAttachmentTargetRef.current = { commentId: c.id, index: i };
-                                                    requestAnimationFrame(() => replaceAttachmentRef.current?.click());
-                                                  }}
+                                                  disabled={replaceAttachmentLoadingKey === `${c.id}-${i}`}
+                                                  onClick={() => openReplaceAttachmentPicker(c.id, i)}
                                                 >
-                                                  استبدال
+                                                  {replaceAttachmentLoadingKey === `${c.id}-${i}` ? 'جاري الاستبدال…' : 'استبدال الملف'}
                                                 </button>
                                               ) : null}
                                             </div>
@@ -2159,7 +2347,7 @@ export default function AdminDashboard() {
                           ) : (
                             <p className={styles.commentEmpty}>لا توجد ملاحظات بعد.</p>
                           )}
-                          {canEditProductSelection && (
+                          {canUsePrivateCommentBox && (
                             <div className={styles.commentInputWrap}>
                               <textarea
                                 className={styles.commentInput}
@@ -2168,40 +2356,50 @@ export default function AdminDashboard() {
                                 placeholder="اكتب ملاحظاتك الخاصة هنا..."
                                 rows={3}
                               />
-                              {commentAttachments.length > 0 && (
-                                <div className={styles.commentPreviewList}>
-                                  {commentAttachments.map((att, i) => (
-                                    <div key={i} className={styles.commentPreviewItem}>
-                                      {att.type?.startsWith('image/') && (
-                                        <img src={att.data} alt={att.name} className={styles.commentPreviewThumb} />
-                                      )}
-                                      <span className={styles.commentPreviewName}>{att.name}</span>
-                                      <button type="button" className={styles.commentPreviewRemove} onClick={() => removeCommentAttachment(i)}>✕</button>
-                                    </div>
-                                  ))}
-                                </div>
+                              {canAttachFilesToPrivateComment && (
+                                <>
+                                  <input
+                                    ref={privateCommentFileRef}
+                                    type="file"
+                                    multiple
+                                    className={styles.hiddenFileInput}
+                                    aria-label="إرفاق ملفات للملاحظة"
+                                    onChange={(e) => setPrivateCommentFiles(Array.from(e.target.files || []))}
+                                  />
+                                  <div className={styles.commentFileRow}>
+                                    <button
+                                      type="button"
+                                      className={`${styles.secondaryBtn} ${styles.privateCommentAttachBtn}`}
+                                      onClick={() => privateCommentFileRef.current?.click()}
+                                    >
+                                      إرفاق ملفات
+                                    </button>
+                                    {privateCommentFiles.length > 0 && (
+                                      <ul className={styles.commentFileList}>
+                                        {privateCommentFiles.map((f, i) => (
+                                          <li key={`${f.name}-${i}`}>
+                                            {f.name}
+                                            <button
+                                              type="button"
+                                              className={styles.commentFileRemove}
+                                              onClick={() =>
+                                                setPrivateCommentFiles((prev) => prev.filter((_, j) => j !== i))
+                                              }
+                                            >
+                                              إزالة
+                                            </button>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    )}
+                                  </div>
+                                </>
                               )}
                               <div className={styles.commentActions}>
-                                <input
-                                  ref={commentFileRef}
-                                  type="file"
-                                  multiple
-                                  className={styles.hiddenInput}
-                                  aria-hidden
-                                  onChange={onCommentFileChange}
-                                />
-                                <button
-                                  type="button"
-                                  className={styles.commentAttachBtn}
-                                  onClick={() => commentFileRef.current?.click()}
-                                  title="إرفاق ملف"
-                                >
-                                  📎 إرفاق
-                                </button>
                                 <button
                                   type="button"
                                   className={styles.submitBtn}
-                                  disabled={!privateComment.trim() && commentAttachments.length === 0}
+                                  disabled={!privateComment.trim() && privateCommentFiles.length === 0}
                                   onClick={savePrivateComment}
                                 >
                                   حفظ
@@ -2210,19 +2408,29 @@ export default function AdminDashboard() {
                             </div>
                           )}
                         </div>
+                        </>
+                        )}
 
+                        {(hasPermission('resources.requestMissing') || hasPermission('resources.requestBooked') || taskDetailSupportRequests.length > 0) && (
+                        <>
                         <h6 className={styles.subSectionTitle}>نظام طلبات الدعم</h6>
+                        <p className={styles.supportWorkflowHint}>
+                          المسار: موظف → مشرف → مدير → (اختياري) مدير عام → مشرف يُبلغ الموظف ويُغلق الطلب.
+                        </p>
 
-                        {/* الموظف: إنشاء طلب مع اختيار المنتج */}
-                        {canEditProductSelection && (
+                        {(hasPermission('resources.requestMissing') || hasPermission('resources.requestBooked')) && (
                           !requestForm ? (
                             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+                              {hasPermission('resources.requestMissing') && (
                               <button type="button" className={styles.secondaryBtn} onClick={() => setRequestForm({ type: 'missing_product', productId: '' })}>
                                 المنتج غير موجود
                               </button>
+                              )}
+                              {hasPermission('resources.requestBooked') && (
                               <button type="button" className={styles.secondaryBtn} onClick={() => setRequestForm({ type: 'product_booked', productId: '' })}>
                                 المنتج محجوز في هذا التاريخ
                               </button>
+                              )}
                             </div>
                           ) : (
                             <div className={styles.requestFormInline}>
@@ -2266,87 +2474,186 @@ export default function AdminDashboard() {
                           )
                         )}
 
-                        {/* طلبات الموظف للمشرف — يراها الموظف والمشرف والمدير */}
-                        {taskDetailRequests.length > 0 && (
-                          <div className={styles.requestList}>
-                            <strong>{canEditProductSelection ? 'طلباتك للمشرف:' : 'طلبات الموظفين:'}</strong>
-                            {taskDetailRequests.map((r) => {
-                              const linkedSupReq = taskSupervisorRequests.find((sr) => sr.employeeRequestId === r.id);
-                              const statusClass =
-                                r.status === 'resolved' ? styles.statusResolved
-                                : r.status === 'cancelled' ? styles.statusCancelled
-                                : r.status === 'escalated' ? styles.statusEscalated
-                                : styles.statusPending;
-                              const statusLabel =
-                                r.status === 'resolved' ? '✓ تم التوفير'
-                                : r.status === 'cancelled' ? '✗ تم إلغاء الحجز'
-                                : r.status === 'escalated' ? 'قيد المعالجة'
-                                : 'بانتظار المشرف';
+                        {taskDetailSupportRequests.length > 0 && (
+                          <div className={styles.supportWorkflowList}>
+                            {taskDetailSupportRequests.map((sr) => {
+                              const wfOrder = ['pending_supervisor', 'pending_admin', 'pending_super_admin', 'awaiting_supervisor_delivery', 'closed'];
+                              const wfLabels = ['المشرف', 'المدير', 'المدير العام', 'المشرف يُبلغ الموظف', 'مكتمل'];
+                              const curIdx = Math.max(0, wfOrder.indexOf(sr.workflowStatus || 'pending_supervisor'));
+                              const mainLabels = {
+                                pending_supervisor: 'بانتظار المشرف لمراجعته وإرسال الطلب للمدير',
+                                pending_admin: 'الطلب عند المدير — القرار والتصعيد؛ ثم «تسليم النتيجة للمشرف» فقط (المدير لا يُبلغ الموظف مباشرة)',
+                                pending_super_admin: 'الطلب عند المدير العام — احفظ القرار ثم سلّم للمشرف بزر منفصل',
+                                awaiting_supervisor_delivery:
+                                  'بعد تسليم المدير: على المشرف إبلاغ الموظف بالنتيجة ثم إنهاء الطلب.',
+                                closed: 'تم إغلاق الطلب',
+                              };
+                              const statusMain = (() => {
+                                if (sr.workflowStatus === 'pending_admin' && sr.adminDecision) {
+                                  if (canResolveSupportAsAdmin) {
+                                    return 'تم تسجيل قرار المدير — اضغط «تسليم النتيجة للمشرف» لإيصال النتيجة إلى المشرف لإبلاغ الموظف';
+                                  }
+                                  if (canSupervisorHandleSupport) {
+                                    return 'بانتظار المدير ليضغط «تسليم النتيجة للمشرف». بعدها تظهر هنا أزرار إبلاغ الموظف وإنهاء الطلب (سواء كان القرار توفيراً أو إلغاءً).';
+                                  }
+                                }
+                                if (sr.workflowStatus === 'pending_super_admin' && sr.superAdminMessage) {
+                                  return 'تم حفظ قرار المدير العام — اضغط «تسليم للمشرف» لإيصال النتيجة';
+                                }
+                                if (sr.workflowStatus === 'awaiting_supervisor_delivery') {
+                                  if (canDeliverSupportToEmployee) {
+                                    return mainLabels.awaiting_supervisor_delivery;
+                                  }
+                                  if (canResolveSupportAsAdmin) {
+                                    return 'سلّمت النتيجة للمشرف — دور المدير انتهى؛ سجّل دخولك كمشرف لإبلاغ الموظف وإغلاق الطلب.';
+                                  }
+                                }
+                                return mainLabels[sr.workflowStatus] || mainLabels.pending_supervisor;
+                              })();
                               return (
-                                <div key={r.id} className={styles.requestRow}>
-                                  <span className={styles.requestProductName}>
-                                    {r.productName || (r.type === 'missing_product' ? 'منتج غير موجود' : 'منتج محجوز')}
-                                  </span>
-                                  <span className={styles.requestTypeTag}>
-                                    {r.type === 'missing_product' ? 'غير موجود' : 'محجوز'}
-                                  </span>
-                                  <span className={statusClass}>{statusLabel}</span>
-                                  <span className={styles.meta}>{new Date(r.createdAt).toLocaleString('ar-SA')}</span>
-                                  {/* المشرف: إرسال للمدير */}
-                                  {role === 'supervisor' && r.status === 'pending' && (
-                                    <button type="button" className={styles.escalateBtn} onClick={() => supervisorEscalateToAdmin(r)}>
-                                      إرسال للمدير ↑
-                                    </button>
-                                  )}
-                                  {/* المشرف: إشعار الموظف بعد رد المدير */}
-                                  {role === 'supervisor' && r.status === 'escalated' && linkedSupReq?.status === 'resolved' && (
-                                    <button type="button" className={styles.notifyBtn} onClick={() => supervisorNotifyEmployee(r.id, 'resolved')}>
-                                      إشعار الموظف: تم التوفير ✓
-                                    </button>
-                                  )}
-                                  {role === 'supervisor' && r.status === 'escalated' && linkedSupReq?.status === 'cancelled' && (
-                                    <button type="button" className={styles.cancelBookingBtn} onClick={() => supervisorCancelBookingAndNotify(r.id)}>
-                                      إلغاء الحجز وإشعار الموظف ✗
-                                    </button>
-                                  )}
+                                <div key={sr.id} className={styles.supportWorkflowCard}>
+                                  <div className={styles.supportWorkflowEvent}>
+                                    <span className={styles.supportWorkflowEventBadge}>الفعالية / المشروع</span>
+                                    <strong className={styles.supportWorkflowEventTitle}>
+                                      {sr.eventHeadline || selectedBooking?.subject || selectedBooking?.name || '—'}
+                                    </strong>
+                                    {(sr.eventSubtitle || linkedTask?.name) && (
+                                      <span className={styles.meta}>{sr.eventSubtitle || linkedTask?.name}</span>
+                                    )}
+                                  </div>
+                                  <div className={styles.supportWorkflowBody}>
+                                    <div className={styles.supportWorkflowTypeRow}>
+                                      <span className={styles.requestTypeTag}>
+                                        {sr.type === 'missing_product' ? 'منتج غير متوفر' : 'منتج محجوز'}
+                                      </span>
+                                      <span className={styles.supportWorkflowProduct}>{sr.productName || sr.message}</span>
+                                      <span className={styles.meta}>{new Date(sr.createdAt).toLocaleString('ar-SA')}</span>
+                                    </div>
+                                    <div className={styles.supportWorkflowPipeline}>
+                                      {wfOrder.map((step, i) => {
+                                        const isClosed = sr.workflowStatus === 'closed';
+                                        const done = isClosed ? i < wfOrder.length - 1 : i < curIdx;
+                                        const current = isClosed ? i === wfOrder.length - 1 : i === curIdx;
+                                        return (
+                                          <span
+                                            key={step}
+                                            className={
+                                              `${styles.supportWorkflowStep} ${
+                                                done ? styles.supportWorkflowStepDone : ''
+                                              } ${current ? styles.supportWorkflowStepCurrent : ''}`
+                                            }
+                                          >
+                                            {wfLabels[i]}
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                    <p className={styles.supportWorkflowStatusMain}>{statusMain}</p>
+                                    {sr.adminMessage ? (
+                                      <p className={styles.supportNote}><strong>من المدير:</strong> {sr.adminMessage}</p>
+                                    ) : null}
+                                    {sr.superAdminMessage ? (
+                                      <p className={styles.supportNote}><strong>من المدير العام:</strong> {sr.superAdminMessage}</p>
+                                    ) : null}
+                                    {sr.adminDecision === 'provide_product' && sr.workflowStatus !== 'closed' && (
+                                      <p className={styles.supportHint}>نوع القرار: توفير المنتج</p>
+                                    )}
+                                    {sr.adminDecision === 'cancel_booking' && sr.workflowStatus !== 'closed' && (
+                                      <p className={styles.supportHint}>نوع القرار: إلغاء الحجز</p>
+                                    )}
+                                    {sr.supervisorToEmployeeMessage ? (
+                                      <p className={styles.supportNote}><strong>رسالة للموظف:</strong> {sr.supervisorToEmployeeMessage}</p>
+                                    ) : null}
+
+                                    <div className={styles.supportWorkflowActions}>
+                                      {canSupervisorHandleSupport && sr.workflowStatus === 'pending_supervisor' && (
+                                        <button type="button" className={styles.escalateBtn} onClick={() => supervisorForwardToAdminFlow(sr)}>
+                                          إرسال للمدير
+                                        </button>
+                                      )}
+                                      {canResolveSupportAsAdmin && sr.workflowStatus === 'pending_admin' && (
+                                        <>
+                                          {!sr.adminDecision && (
+                                            <button type="button" className={styles.secondaryBtn} onClick={() => adminEscalateToSuperAdmin(sr)}>
+                                              تصعيد للمدير العام
+                                            </button>
+                                          )}
+                                          {hasPermission('support.resolveRequest') && (
+                                            <button type="button" className={styles.resolveBtn} onClick={() => adminRecordSupportDecision(sr, 'provide_product')}>
+                                              حفظ قرار: توفير المنتج
+                                            </button>
+                                          )}
+                                          {hasPermission('support.cancelRequest') && (
+                                            <button type="button" className={styles.cancelBookingBtn} onClick={() => adminRecordSupportDecision(sr, 'cancel_booking')}>
+                                              حفظ قرار: إلغاء الحجز
+                                            </button>
+                                          )}
+                                          {sr.adminDecision && (
+                                            <button
+                                              type="button"
+                                              className={styles.escalateBtn}
+                                              disabled={supportForwardLoadingId === String(sr.id)}
+                                              onClick={() => adminForwardDecisionToSupervisor(sr)}
+                                            >
+                                              {supportForwardLoadingId === String(sr.id) ? 'جاري التسليم…' : 'تسليم النتيجة للمشرف (لإبلاغ الموظف)'}
+                                            </button>
+                                          )}
+                                        </>
+                                      )}
+                                      {isSuperAdmin && sr.workflowStatus === 'pending_super_admin' && (
+                                        <>
+                                          <textarea
+                                            className={styles.commentInput}
+                                            rows={3}
+                                            placeholder="نص قرار المدير العام..."
+                                            value={superAdminResolutionTexts[sr.id] ?? sr.superAdminMessage ?? ''}
+                                            onChange={(e) => setSuperAdminResolutionTexts((t) => ({ ...t, [sr.id]: e.target.value }))}
+                                          />
+                                          <button type="button" className={styles.submitBtn} onClick={() => superAdminRecordResolution(sr)}>
+                                            حفظ قرار المدير العام
+                                          </button>
+                                          {!!(sr.superAdminMessage && String(sr.superAdminMessage).trim()) && (
+                                            <button
+                                              type="button"
+                                              className={styles.escalateBtn}
+                                              disabled={supportForwardLoadingId === String(sr.id)}
+                                              onClick={() => superAdminForwardToSupervisor(sr)}
+                                            >
+                                              {supportForwardLoadingId === String(sr.id) ? 'جاري التسليم…' : 'تسليم النتيجة للمشرف'}
+                                            </button>
+                                          )}
+                                        </>
+                                      )}
+                                      {canDeliverSupportToEmployee && sr.workflowStatus === 'awaiting_supervisor_delivery' && (
+                                        <>
+                                          <textarea
+                                            className={styles.commentInput}
+                                            rows={2}
+                                            placeholder="رسالة للموظف (اختياري) — أنت المشرف تُبلغ الموظف بعد وصول قرار المدير"
+                                            value={supportNotifyTexts[sr.id] || ''}
+                                            onChange={(e) => setSupportNotifyTexts((t) => ({ ...t, [sr.id]: e.target.value }))}
+                                          />
+                                          <button type="button" className={styles.secondaryBtn} onClick={() => supervisorSaveEmployeeMessage(sr)}>
+                                            حفظ رسالة الموظف
+                                          </button>
+                                          <button type="button" className={styles.escalateBtn} onClick={() => supervisorCloseRequestFlow(sr)}>
+                                            تسليم النتيجة للموظف وإنهاء الطلب
+                                          </button>
+                                          {sr.adminDecision === 'cancel_booking' && (
+                                            <p className={styles.supportHint}>
+                                              قرار «إلغاء الحجز» يُبلَّغ الموظف فقط؛ التواصل مع العميل وإلغاء الحجز فعلياً (إن لزم) يتم يدوياً من الموظف — لا يُعدَّل حالة الحجز في النظام من هذا المسار.
+                                            </p>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
                                 </div>
                               );
                             })}
                           </div>
                         )}
-
-                        {/* طلبات المشرف للمدير — يراها المشرف والمدير */}
-                        {(role === 'supervisor' || canManageUsers) && taskSupervisorRequests.length > 0 && (
-                          <div className={styles.requestList} style={{ marginTop: '0.75rem' }}>
-                            <strong>{canManageUsers ? 'طلبات المشرفين:' : 'طلباتك للمدير:'}</strong>
-                            {taskSupervisorRequests.map((sr) => (
-                              <div key={sr.id} className={styles.requestRow}>
-                                <span className={styles.requestProductName}>{sr.productName || sr.message}</span>
-                                <span className={styles.requestTypeTag}>
-                                  {sr.type === 'missing_product' ? 'غير موجود' : 'محجوز'}
-                                </span>
-                                <span className={
-                                  sr.status === 'resolved' ? styles.statusResolved
-                                  : sr.status === 'cancelled' ? styles.statusCancelled
-                                  : styles.statusPending
-                                }>
-                                  {sr.status === 'resolved' ? '✓ تم التوفير' : sr.status === 'cancelled' ? '✗ تم إلغاء الحجز' : 'بانتظار المدير'}
-                                </span>
-                                <span className={styles.meta}>{new Date(sr.createdAt).toLocaleString('ar-SA')}</span>
-                                {/* المدير: خيارين — توفير أو إلغاء */}
-                                {canManageUsers && sr.status === 'pending' && (
-                                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                                    <button type="button" className={styles.resolveBtn} onClick={() => adminResolveSupRequest(sr.id, 'resolved')}>
-                                      تم التوفير ✓
-                                    </button>
-                                    <button type="button" className={styles.cancelBookingBtn} onClick={() => adminResolveSupRequest(sr.id, 'cancelled')}>
-                                      إلغاء الحجز ✗
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
+                        </>
                         )}
 
                         <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
@@ -2355,8 +2662,9 @@ export default function AdminDashboard() {
                           </button>
                         </div>
                       </>
-                    ) : (
+                    ) : hasPermission('resources.viewTable') ? (
                       <>
+                        <h5 className={styles.subSectionTitle}>٢. جدول المنتجات وحجز الموارد</h5>
                         <p className={styles.empty}>أضف مهمة مرتبطة بالمشروع أولاً لتفعيل جدول المنتجات وحجز الموارد.</p>
                         <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
                           <button type="button" className={styles.submitBtn} onClick={() => setSelectedBookingId(null)}>
@@ -2364,6 +2672,12 @@ export default function AdminDashboard() {
                           </button>
                         </div>
                       </>
+                    ) : (
+                      <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
+                        <button type="button" className={styles.submitBtn} onClick={() => setSelectedBookingId(null)}>
+                          إغلاق
+                        </button>
+                      </div>
                     )}
                     </div>
                   </div>
@@ -2374,7 +2688,7 @@ export default function AdminDashboard() {
         )}
 
         {/* --- Services (unchanged) --- */}
-        {activeTab === 'services' && (
+        {activeTab === 'services' && hasPermission('services.view') && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>إدارة الفعاليات والخدمات</h3>
             {!serviceForm ? (
@@ -2512,7 +2826,7 @@ export default function AdminDashboard() {
         )}
 
         {/* --- Blog --- */}
-        {activeTab === 'blog' && (
+        {activeTab === 'blog' && hasPermission('blog.view') && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>إدارة المدونة</h3>
             {!articleForm ? (
@@ -2791,7 +3105,7 @@ export default function AdminDashboard() {
                       onClick={() => setShowEmployeePassword((v) => !v)}
                       aria-label={showEmployeePassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'}
                     >
-                      {showEmployeePassword ? '🙈' : '👁'}
+                      {showEmployeePassword ? 'إخفاء' : 'عرض'}
                     </button>
                   </div>
                 </label>
@@ -2853,10 +3167,10 @@ export default function AdminDashboard() {
                       <div className={styles.actions}>
                         <button
                           type="button"
-                          className={permissionsPanel === r.id ? styles.submitBtn : styles.secondaryBtn}
-                          onClick={() => setPermissionsPanel((prev) => (prev === r.id ? null : r.id))}
+                          className={sameRoleId(permissionsPanel, r.id) ? styles.submitBtn : styles.secondaryBtn}
+                          onClick={() => setPermissionsPanel((prev) => (sameRoleId(prev, r.id) ? null : r.id))}
                         >
-                          {permissionsPanel === r.id ? 'إغلاق الصلاحيات' : 'إدارة الصلاحيات'}
+                          {sameRoleId(permissionsPanel, r.id) ? 'إغلاق الصلاحيات' : 'إدارة الصلاحيات'}
                         </button>
                         <button type="button" className={styles.secondaryBtn} onClick={() => { setPermissionsPanel(null); editRoleName(r); }}>تعديل</button>
                         <button type="button" className={styles.dangerBtn} onClick={() => deleteRole(r.id)}>حذف</button>
@@ -2885,7 +3199,7 @@ export default function AdminDashboard() {
 
             {/* لوحة إدارة الصلاحيات — تظهر عند الضغط على "إدارة الصلاحيات" */}
             {permissionsPanel && !roleForm && (() => {
-              const editedRole = (roles || []).find((r) => r.id === permissionsPanel);
+              const editedRole = (roles || []).find((r) => sameRoleId(r.id, permissionsPanel));
               if (!editedRole) return null;
               return (
                 <div className={styles.permissionsPanel}>

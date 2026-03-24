@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { loadDataFromStorage, saveDataToStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
-import { authApi, saveToken, clearToken, getToken } from '../utils/api';
+import { authApi, adminApi, saveToken, clearToken, getToken } from '../utils/api';
 
 const STORAGE_KEY = 'ghuraab_admin';
 
@@ -51,6 +51,20 @@ async function getUsersAndRolesFromStorage() {
   }
 }
 
+/** يطابق effectivePermissionsMap من الباكند: فقط true الصريح */
+function normalizeServerPermissions(obj) {
+  if (!obj || typeof obj !== 'object') return {};
+  return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, v === true]));
+}
+
+async function fetchEmployessSessionFromServer() {
+  try {
+    return await adminApi.me();
+  } catch {
+    return null;
+  }
+}
+
 function resolvePermissions(roleId, roles) {
   // نحاول نطابق الدور إما بالـ id أو بالـ name (لدعم الأدوار المخصّصة مثل "مدربين التسويق")
   const roleObj = roles.find(
@@ -67,20 +81,47 @@ function resolvePermissions(roleId, roles) {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
+  /** يتزامن مع localStorage — لإظهار تنبيه التطوير عند جلسة ظاهرة بدون JWT */
+  const [apiJwtPresent, setApiJwtPresent] = useState(() => !!getToken()?.token?.trim());
 
   useEffect(() => {
-    const stored = getStoredUser();
-    const tok = getToken();
-    const hasValidToken = !!(tok?.token && String(tok.token).trim());
-    // في الإنتاج: جلسة بدون JWT تعني بيانات قديمة أو دخول محلي — امسحها حتى لا تُستدعى API بدون توكن
-    if (stored && !hasValidToken && import.meta.env.PROD) {
-      clearToken();
-      setStoredUser(null);
-      setUser(null);
-    } else {
-      setUser(stored);
-    }
-    setReady(true);
+    setApiJwtPresent(!!getToken()?.token?.trim());
+  }, [user]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const stored = getStoredUser();
+      const tok = getToken();
+      const hasValidToken = !!(tok?.token && String(tok.token).trim());
+      if (stored && !hasValidToken && import.meta.env.PROD) {
+        clearToken();
+        setStoredUser(null);
+        setUser(null);
+        if (!cancelled) setReady(true);
+        return;
+      }
+      if (stored && hasValidToken) {
+        const server = await fetchEmployessSessionFromServer();
+        if (!cancelled && server?.permissions && typeof server.permissions === 'object') {
+          const merged = {
+            ...stored,
+            role: server.role ?? stored.role,
+            permissions: normalizeServerPermissions(server.permissions),
+          };
+          setUser(merged);
+          setStoredUser(merged);
+        } else if (!cancelled) {
+          setUser(stored);
+        }
+      } else if (!cancelled) {
+        setUser(stored);
+      }
+      if (!cancelled) setReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const login = async (email, password) => {
@@ -91,18 +132,28 @@ export function AuthProvider({ children }) {
       if (!accessToken || typeof accessToken !== 'string' || !accessToken.trim()) {
         return false;
       }
-      const { roles } = await getUsersAndRolesFromStorage();
       saveToken(accessToken, res?.guard);
-      const permissions = resolvePermissions(res.role, roles);
-      const fullUser = {
+      setApiJwtPresent(true);
+      let fullUser = {
         id: String(res.user.id),
         name: res.user.name,
         email: res.user.email,
         phone: res.user.phone || '',
         role: res.role,
         guard: res.guard,
-        permissions,
+        permissions: {},
       };
+      const server = await fetchEmployessSessionFromServer();
+      if (server?.permissions && typeof server.permissions === 'object') {
+        fullUser = {
+          ...fullUser,
+          role: server.role ?? fullUser.role,
+          permissions: normalizeServerPermissions(server.permissions),
+        };
+      } else {
+        const { roles } = await getUsersAndRolesFromStorage();
+        fullUser.permissions = resolvePermissions(res.role, roles);
+      }
       setUser(fullUser);
       setStoredUser(fullUser);
       return true;
@@ -132,6 +183,7 @@ export function AuthProvider({ children }) {
     const permissions = resolvePermissions(safeUser.role, roles);
     const fullUser = { ...safeUser, permissions };
     clearToken();
+    setApiJwtPresent(false);
     setUser(fullUser);
     setStoredUser(fullUser);
     return true;
@@ -140,6 +192,7 @@ export function AuthProvider({ children }) {
   const logout = async () => {
     try { await authApi.logout(); } catch (_) {}
     clearToken();
+    setApiJwtPresent(false);
     setUser(null);
     setStoredUser(null);
   };
@@ -147,6 +200,20 @@ export function AuthProvider({ children }) {
   // تحديث صلاحيات المستخدم الحالي من الأدوار المحلية (المزامنة مع أدوار الـ API تتم من AdminDashboard)
   const refreshPermissions = async () => {
     if (!user) return;
+    const tok = getToken();
+    if (tok?.token) {
+      const server = await fetchEmployessSessionFromServer();
+      if (server?.permissions && typeof server.permissions === 'object') {
+        const updated = {
+          ...user,
+          role: server.role ?? user.role,
+          permissions: normalizeServerPermissions(server.permissions),
+        };
+        setUser(updated);
+        setStoredUser(updated);
+        return;
+      }
+    }
     const { roles } = await getUsersAndRolesFromStorage();
     const permissions = resolvePermissions(user.role, roles);
     const updated = { ...user, permissions };
@@ -199,10 +266,14 @@ export function AuthProvider({ children }) {
   const canAssignTasks        = hasPermission('tasks.add');
   const canEditProductSelection = hasPermission('resources.book');
 
+  /** وضع التطوير: دخول محلي بدون سيرفر — اللوحة تعمل لكن طلبات /api/* تفشل بدون JWT */
+  const devSessionWithoutApiToken = import.meta.env.DEV && Boolean(user) && !apiJwtPresent;
+
   return (
     <AuthContext.Provider value={{
       user,
       ready,
+      devSessionWithoutApiToken,
       login,
       logout,
       refreshPermissions,

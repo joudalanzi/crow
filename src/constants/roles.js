@@ -104,6 +104,8 @@ export const ALL_PERMISSIONS = {
   // الصلاحيات
   'permissions.view': 'عرض صلاحيات المستخدمين',
   'permissions.edit': 'تعديل دور/صلاحية أي مستخدم',
+  // المرفقات
+  'attachments.edit': 'استبدال مرفقات الملاحظات',
 };
 
 // مجموعات الصلاحيات للعرض في واجهة الإدارة
@@ -118,6 +120,7 @@ export const PERMISSION_GROUPS = [
   { label: 'الفعاليات والخدمات',   keys: ['services.view','services.add','services.edit','services.delete','services.galleryAdd','services.galleryEdit','services.galleryDelete','services.virtualAdd','services.virtualEdit','services.virtualDelete'] },
   { label: 'المدونة',              keys: ['blog.view','blog.add','blog.edit','blog.delete'] },
   { label: 'الصلاحيات',            keys: ['permissions.view','permissions.edit'] },
+  { label: 'المرفقات',              keys: ['attachments.edit'] },
 ];
 
 // الصلاحيات الافتراضية لكل دور
@@ -136,6 +139,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
     'services.view': true, 'services.add': true, 'services.edit': true, 'services.delete': true, 'services.galleryAdd': true, 'services.galleryEdit': true, 'services.galleryDelete': true, 'services.virtualAdd': true, 'services.virtualEdit': true, 'services.virtualDelete': true,
     'blog.view': true, 'blog.add': true, 'blog.edit': true, 'blog.delete': true,
     'permissions.view': false, 'permissions.edit': false,
+    'attachments.edit': true,
   },
   supervisor: {
     'bookings.view': true, 'bookings.add': false, 'bookings.edit': true, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.editTaskDate': true,
@@ -148,6 +152,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
     'services.view': true, 'services.add': true, 'services.edit': true, 'services.delete': true, 'services.galleryAdd': true, 'services.galleryEdit': true, 'services.galleryDelete': true, 'services.virtualAdd': true, 'services.virtualEdit': true, 'services.virtualDelete': true,
     'blog.view': true, 'blog.add': true, 'blog.edit': true, 'blog.delete': true,
     'permissions.view': false, 'permissions.edit': false,
+    'attachments.edit': false,
   },
   employee: {
     'bookings.view': true, 'bookings.add': false, 'bookings.edit': false, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.editTaskDate': false,
@@ -160,6 +165,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
     'services.view': false, 'services.add': false, 'services.edit': false, 'services.delete': false, 'services.galleryAdd': false, 'services.galleryEdit': false, 'services.galleryDelete': false, 'services.virtualAdd': false, 'services.virtualEdit': false, 'services.virtualDelete': false,
     'blog.view': false, 'blog.add': false, 'blog.edit': false, 'blog.delete': false,
     'permissions.view': false, 'permissions.edit': false,
+    'attachments.edit': false,
   },
   // دور متدرب: افتراضياً بدون صلاحيات، يُضبط من شاشة الأدوار إن لزم
   intern: {},

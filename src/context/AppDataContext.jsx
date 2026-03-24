@@ -68,16 +68,24 @@ function mapApiTask(t) {
     updatedAt: t.updated_at,
   };
 }
-function mapApiComment(c) {
+export function mapApiComment(c) {
   const taskId = c.task_id != null ? String(c.task_id) : (c.project_id != null ? String(c.project_id) : null);
+  const rawAtt = Array.isArray(c.attachments) ? c.attachments : [];
+  const attachments = rawAtt.map((a) => ({
+    name: a.name || '',
+    type: a.mime || a.type || '',
+    data: a.url || a.data || '',
+    url: a.url || '',
+  }));
   return {
     id: String(c.id),
     taskId,
     userId: c.user_id != null ? String(c.user_id) : (c.employee_id != null ? String(c.employee_id) : ''),
     comment: c.body || '',
-    attachments: [],
+    attachments,
     isPrivate: true,
     createdAt: c.created_at || new Date().toISOString(),
+    fromServer: true,
   };
 }
 function mapApiSupportRequest(sr) {
@@ -381,7 +389,7 @@ export function AppDataProvider({ children }) {
     // هذا يمنع إرسال طلبات تؤدي إلى 403 عندما تُلغى الصلاحية من لوحة الأدوار.
     if (role === 'super_admin' || (role !== 'supervisor' && hasPermission('users.view'))) {
       try {
-        const empsRes = await adminApi.employees();
+        const empsRes = await adminApi.employees({ all: true });
         const eList = empsRes?.data || (Array.isArray(empsRes) ? empsRes : []);
         if (Array.isArray(eList)) setData((d) => ({ ...d, users: eList.map(mapApiEmployee) }));
       } catch (_) {}
@@ -442,7 +450,7 @@ export function AppDataProvider({ children }) {
         setData((d) => ({ ...d, articles: posts.map(mapApiBlog) }));
       }
     } catch (_) {}
-    if (role === 'super_admin') {
+    if (role === 'super_admin' || hasPermission('permissions.edit')) {
       try {
         const rolesRes = await adminApi.roles();
         const rList = rolesRes?.data ?? (Array.isArray(rolesRes) ? rolesRes : []);

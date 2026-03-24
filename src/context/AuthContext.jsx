@@ -53,7 +53,9 @@ async function getUsersAndRolesFromStorage() {
 
 function resolvePermissions(roleId, roles) {
   // نحاول نطابق الدور إما بالـ id أو بالـ name (لدعم الأدوار المخصّصة مثل "مدربين التسويق")
-  const roleObj = roles.find((r) => r.id === roleId || r.name === roleId);
+  const roleObj = roles.find(
+    (r) => r.id === roleId || r.name === roleId || String(r.id) === String(roleId)
+  );
   // Merge defaults (إن وُجدت) مع صلاحيات الدور المخزّنة
   const base = DEFAULT_ROLE_PERMISSIONS[roleId] || {};
   const perms = { ...base, ...(roleObj?.permissions || {}) };
@@ -67,7 +69,17 @@ export function AuthProvider({ children }) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    setUser(getStoredUser());
+    const stored = getStoredUser();
+    const tok = getToken();
+    const hasValidToken = !!(tok?.token && String(tok.token).trim());
+    // في الإنتاج: جلسة بدون JWT تعني بيانات قديمة أو دخول محلي — امسحها حتى لا تُستدعى API بدون توكن
+    if (stored && !hasValidToken && import.meta.env.PROD) {
+      clearToken();
+      setStoredUser(null);
+      setUser(null);
+    } else {
+      setUser(stored);
+    }
     setReady(true);
   }, []);
 
@@ -75,7 +87,12 @@ export function AuthProvider({ children }) {
     // أولاً: حاول عبر الـ API الحقيقي
     try {
       const res = await authApi.login(email, password);
+      const accessToken = res?.access_token || res?.token;
+      if (!accessToken || typeof accessToken !== 'string' || !accessToken.trim()) {
+        return false;
+      }
       const { roles } = await getUsersAndRolesFromStorage();
+      saveToken(accessToken, res?.guard);
       const permissions = resolvePermissions(res.role, roles);
       const fullUser = {
         id: String(res.user.id),
@@ -86,14 +103,15 @@ export function AuthProvider({ children }) {
         guard: res.guard,
         permissions,
       };
-      saveToken(res.access_token, res.guard);
       setUser(fullUser);
       setStoredUser(fullUser);
       return true;
     } catch (apiErr) {
-      // Fallback: بيانات محلية (للتطوير فقط)
       if (apiErr?.status && apiErr.status !== 0) return false;
     }
+
+    // بيانات محلية فقط في وضع التطوير وعند فشل الاتصال بالخادم (بدون توكن = لا تستدعي مسارات محمية)
+    if (!import.meta.env.DEV) return false;
 
     // Fallback للبيانات المحلية عند انقطاع الشبكة
     const { users, roles } = await getUsersAndRolesFromStorage();
@@ -113,6 +131,7 @@ export function AuthProvider({ children }) {
     const { password: _, ...safeUser } = u;
     const permissions = resolvePermissions(safeUser.role, roles);
     const fullUser = { ...safeUser, permissions };
+    clearToken();
     setUser(fullUser);
     setStoredUser(fullUser);
     return true;
@@ -125,7 +144,7 @@ export function AuthProvider({ children }) {
     setStoredUser(null);
   };
 
-  // تحديث صلاحيات المستخدم الحالي (يُستدعى بعد تعديل الأدوار)
+  // تحديث صلاحيات المستخدم الحالي من الأدوار المحلية (المزامنة مع أدوار الـ API تتم من AdminDashboard)
   const refreshPermissions = async () => {
     if (!user) return;
     const { roles } = await getUsersAndRolesFromStorage();

@@ -1,24 +1,67 @@
 const BASE = '/api';
 
-function getAuth() {
+const TOKEN_KEY = 'ghuraab_token';
+
+/**
+ * يقرأ التوكن من التخزين ويتحقق أنه نص غير فارغ.
+ * يدعم الشكل JSON { token, guard } أو (للتوافق) نص JWT مباشرة.
+ */
+export function getToken() {
   try {
-    const raw = localStorage.getItem('ghuraab_token');
-    if (!raw) return {};
-    const { token, guard } = JSON.parse(raw);
-    return {
-      Authorization: `Bearer ${token}`,
-      'X-Guard': guard || 'super_admin',
-    };
+    const raw = localStorage.getItem(TOKEN_KEY);
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('{')) {
+      const data = JSON.parse(trimmed);
+      const token = typeof data?.token === 'string' ? data.token.trim() : '';
+      if (!token) return null;
+      return {
+        token,
+        guard: typeof data?.guard === 'string' && data.guard.trim() ? data.guard.trim() : 'employess',
+      };
+    }
+    return { token: trimmed, guard: 'employess' };
   } catch {
-    return {};
+    return null;
   }
+}
+
+export function saveToken(token, guard) {
+  const t = typeof token === 'string' ? token.trim() : '';
+  if (!t) return;
+  const g = typeof guard === 'string' && guard.trim() ? guard.trim() : 'employess';
+  localStorage.setItem(TOKEN_KEY, JSON.stringify({ token: t, guard: g }));
+}
+
+export function clearToken() {
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+function getAuth() {
+  const t = getToken();
+  if (!t?.token) return {};
+  return {
+    Authorization: `Bearer ${t.token}`,
+    'X-Guard': t.guard,
+  };
+}
+
+/** مسارات API المحمية بتوكن employess (JWT الموحّد) */
+function pathRequiresToken(path) {
+  return (
+    path.startsWith('/admin') ||
+    path.startsWith('/super-admin') ||
+    path.startsWith('/supervisor') ||
+    path.startsWith('/employee')
+  );
 }
 
 async function request(method, path, body) {
   const auth = getAuth();
 
   // إذا كان المسار يتطلب توكن ولا يوجد توكن → لا ترسل الطلب
-  if ((path.startsWith('/admin') || path.startsWith('/super-admin') || path.startsWith('/supervisor')) && !auth.Authorization) {
+  if (pathRequiresToken(path) && !auth.Authorization) {
     throw { status: 401, data: { message: 'لا يوجد توكن' } };
   }
 
@@ -31,8 +74,8 @@ async function request(method, path, body) {
 
   // إذا انتهت صلاحية التوكن (401 فقط) → امسح وأعد للدخول
   // 403 = مسموح بالدخول لكن بدون صلاحية كافية (مشرف/موظف) → لا تمسح التوكن
-  if (res.status === 401 && (path.startsWith('/admin') || path.startsWith('/super-admin') || path.startsWith('/supervisor'))) {
-    localStorage.removeItem('ghuraab_token');
+  if (res.status === 401 && pathRequiresToken(path)) {
+    clearToken();
     localStorage.removeItem('ghuraab_admin');
     if (typeof window !== 'undefined' && !window.location.pathname.includes('/admin/login')) {
       window.location.href = '/admin/login';
@@ -60,7 +103,7 @@ async function request(method, path, body) {
 async function requestForm(method, path, formData) {
   const auth = getAuth();
 
-  if (path.startsWith('/admin') && !auth.Authorization) {
+  if (pathRequiresToken(path) && !auth.Authorization) {
     throw { status: 401, data: { message: 'لا يوجد توكن' } };
   }
 
@@ -71,8 +114,8 @@ async function requestForm(method, path, formData) {
     body: formData,
   });
 
-  if (res.status === 401 && (path.startsWith('/admin') || path.startsWith('/super-admin') || path.startsWith('/supervisor'))) {
-    localStorage.removeItem('ghuraab_token');
+  if (res.status === 401 && pathRequiresToken(path)) {
+    clearToken();
     localStorage.removeItem('ghuraab_admin');
     if (typeof window !== 'undefined' && !window.location.pathname.includes('/admin/login')) {
       window.location.href = '/admin/login';
@@ -190,8 +233,25 @@ export const adminApi = {
   updateDepartment:   (id, data) => put(`/admin/departments/${id}`, data),
   deleteDepartment:   (id)       => del(`/admin/departments/${id}`),
 
-  // Employees
-  employees:       (page)     => get(`/admin/employees?per_page=50&page=${page || 1}`),
+  // Employees — مرّر { all: true } لجلب كل الصفحات (مزامنة التحقق من البريد مع السيرفر)
+  employees:       async (pageOrOpts) => {
+    if (pageOrOpts && typeof pageOrOpts === 'object' && pageOrOpts.all) {
+      const perPage = pageOrOpts.perPage ?? 100;
+      const acc = [];
+      let page = 1;
+      let lastPage = 1;
+      do {
+        const res = await get(`/admin/employees?per_page=${perPage}&page=${page}`);
+        const list = res?.data;
+        lastPage = Number(res?.last_page) || 1;
+        if (Array.isArray(list)) acc.push(...list);
+        page += 1;
+      } while (page <= lastPage);
+      return { data: acc, last_page: 1, current_page: 1, total: acc.length };
+    }
+    const p = typeof pageOrOpts === 'number' ? pageOrOpts : 1;
+    return get(`/admin/employees?per_page=50&page=${p}`);
+  },
   createEmployee:  (data)     => post('/admin/employees', data),
   updateEmployee:  (id, data) => put(`/admin/employees/${id}`, data),
   deleteEmployee:  (id)       => del(`/admin/employees/${id}`),
@@ -215,6 +275,13 @@ export const adminApi = {
 
   comments:        (perPage)  => get(`/admin/comments?per_page=${perPage || 100}&page=1`),
   createComment:   (data)     => post('/admin/comments', data),
+  /** FormData: body, task_id, attachments[] */
+  createCommentWithFiles: (formData) => postForm('/admin/comments', formData),
+  replaceCommentAttachment: (commentId, index, file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return postForm(`/admin/comments/${commentId}/attachments/${index}`, fd);
+  },
   deleteComment:   (id)       => del(`/admin/comments/${id}`),
 
   // طلبات الدعم (أدمن)
@@ -258,19 +325,3 @@ export const supervisorApi = {
   directoryEmployees: (departmentId) => get(`/supervisor/directory/employees${departmentId ? `?department_id=${departmentId}` : ''}`),
 };
 
-export function saveToken(token, guard) {
-  localStorage.setItem('ghuraab_token', JSON.stringify({ token, guard }));
-}
-
-export function clearToken() {
-  localStorage.removeItem('ghuraab_token');
-}
-
-export function getToken() {
-  try {
-    const raw = localStorage.getItem('ghuraab_token');
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}

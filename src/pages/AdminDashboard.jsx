@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useAppData } from '../context/AppDataContext';
+import { useAppData, mapApiComment } from '../context/AppDataContext';
 import { compressAndReadAsDataUrl } from '../utils/imageStorage';
 import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS, ALL_PERMISSIONS, PERMISSION_GROUPS } from '../constants/roles';
 import { adminApi, employeeApi, supervisorApi } from '../utils/api';
@@ -17,8 +17,8 @@ function getTabs(role, permissions = {}) {
   if (has('departments.view')) tabs.push({ id: 'departments', label: 'الأقسام' });
   if (has('products.view'))    tabs.push({ id: 'products',    label: 'المنتجات' });
   if (has('users.view'))       tabs.push({ id: 'employees',   label: 'الموظفين' });
-  // تبويب الأدوار متاح فقط للسوبر أدمن الحقيقي
-  if (role === 'super_admin' && has('permissions.edit')) {
+  // تبويب الأدوار: من يملك permissions.edit (الباكند يسمح بسوبر أدمن أو من لهم هذه الصلاحية)
+  if (has('permissions.edit')) {
     tabs.push({ id: 'roles', label: 'الأدوار' });
   }
   return tabs;
@@ -80,6 +80,21 @@ function getApiError(err, fallback = 'حدث خطأ، جرّب لاحقاً') {
   return fallback;
 }
 
+/** تحويل data URL (من FileReader) إلى File لرفع multipart */
+function dataUrlToFile(dataUrl, filename) {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.includes(',')) {
+    throw new Error('invalid data url');
+  }
+  const arr = dataUrl.split(',');
+  const mimeMatch = arr[0].match(/:(.*?);/);
+  const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+  const bstr = atob(arr[1]);
+  let n = bstr.length;
+  const u8arr = new Uint8Array(n);
+  while (n--) u8arr[n] = bstr.charCodeAt(n);
+  return new File([u8arr], filename || 'file', { type: mime });
+}
+
 export default function AdminDashboard() {
   const { user, logout, role, canAssignTasks, canEditProductSelection, canManageUsers, canManageDepartments, canManageProducts, isSuperAdmin, hasPermission, refreshPermissions, updateProfile } = useAuth();
   const {
@@ -123,6 +138,7 @@ export default function AdminDashboard() {
   const [productForm, setProductForm] = useState(null);
   const [selectedProductId, setSelectedProductId] = useState(null);
   const [userForm, setUserForm] = useState(null);
+  const [showEmployeePassword, setShowEmployeePassword] = useState(false);
   const [roleForm, setRoleForm] = useState(null);
   const allPermsTrue = React.useMemo(
     () => Object.fromEntries(Object.keys(ALL_PERMISSIONS).map((k) => [k, true])),
@@ -137,6 +153,8 @@ export default function AdminDashboard() {
   const [privateComment, setPrivateComment] = useState('');
   const [commentAttachments, setCommentAttachments] = useState([]);
   const commentFileRef = useRef(null);
+  const replaceAttachmentRef = useRef(null);
+  const replaceAttachmentTargetRef = useRef(null);
   const [productBookingForm, setProductBookingForm] = useState(null); // { productId, quantity, startDate, startTime, endDate, endTime }
   const [taskDetailAcknowledged, setTaskDetailAcknowledged] = useState(false);
   const [requestForm, setRequestForm] = useState(null); // { type: 'missing_product'|'product_booked', productId: '' }
@@ -165,14 +183,18 @@ export default function AdminDashboard() {
     }
   }, [user?.id]);
 
-  // كلما تغيّرت الأدوار (مثلاً بعد تعديل صلاحية)، حدّث صلاحيات المستخدم الحالي فوراً
+  // عند تحديث أدوار الـ API في السياق: طابق دور المستخدم الحالي بالاسم أو بالمعرّف وحدّث صلاحيات الجلسة
   useEffect(() => {
     if (!user || !roles?.length) return;
-    const roleObj = roles.find((r) => r.id === user.role);
-    if (roleObj?.permissions) {
-      updateProfile({ permissions: roleObj.permissions });
-    }
-  }, [JSON.stringify(roles)]);
+    const roleObj = roles.find(
+      (r) => r.name === user.role || String(r.id) === String(user.role) || r.id === user.role
+    );
+    if (!roleObj?.permissions || typeof roleObj.permissions !== 'object') return;
+    const normalized = Object.fromEntries(
+      Object.entries(roleObj.permissions).map(([k, v]) => [k, v === true])
+    );
+    updateProfile({ permissions: normalized });
+  }, [user?.id, user?.role, JSON.stringify((roles || []).map((r) => ({ id: r.id, name: r.name, p: r.permissions })))]);
 
   // تهيئة نموذج الملف الشخصي من بيانات الجلسة الحالية
   useEffect(() => {
@@ -184,12 +206,10 @@ export default function AdminDashboard() {
     }
   }, [activeTab, user]);
 
-  // عند فتح تبويب الأدوار: جلب أحدث الأدوار من الـ API (لمن عنده permissions.edit)
+  // عند فتح تبويب الأدوار: جلب أحدث الأدوار من الـ API
   useEffect(() => {
     if (activeTab !== 'roles') return;
-    // طلب /super-admin/roles مسموح فعلياً فقط للسوبر أدمن في الباكند (Middleware IsSuperAdmin)
-    // لذلك حتى لو فعلنا صلاحية permissions.edit لأدوار أخرى، لا نستدعي هذا الـ API إلا إذا كان المستخدم سوبر أدمن.
-    if (!(role === 'super_admin') || !hasPermission('permissions.edit')) return;
+    if (!hasPermission('permissions.edit')) return;
     adminApi.roles()
       .then((res) => {
         const list = res?.data ?? (Array.isArray(res) ? res : []);
@@ -416,7 +436,7 @@ export default function AdminDashboard() {
   const confirmProductBooking = async () => {
     if (!productBookingForm) return;
     if (!taskDetailAcknowledged) {
-      alert('يجب الموافقة على الإقرار قبل تأكيد الحجز.');
+      alert('يرجى الإقرار أولاً.');
       return;
     }
     const { taskId, productId, quantity, startDate, startTime, endDate, endTime } = productBookingForm;
@@ -492,21 +512,49 @@ export default function AdminDashboard() {
     setCommentAttachments((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const onReplaceAttachmentFile = async (e) => {
+    const file = e.target.files?.[0];
+    const target = replaceAttachmentTargetRef.current;
+    replaceAttachmentTargetRef.current = null;
+    e.target.value = '';
+    if (!file || !target) return;
+    try {
+      const updated = await adminApi.replaceCommentAttachment(target.commentId, target.index, file);
+      const mapped = mapApiComment(updated);
+      setTaskComments((prev) => prev.map((row) => (String(row.id) === mapped.id ? mapped : row)));
+    } catch (err) {
+      alert(getApiError(err, 'فشل استبدال المرفق'));
+    }
+  };
+
   const savePrivateComment = async () => {
     if (!currentTaskIdForComment || (!privateComment.trim() && commentAttachments.length === 0) || !user?.id) return;
     const taskIdNum = /^\d+$/.test(String(currentTaskIdForComment)) ? Number(currentTaskIdForComment) : null;
-    if (taskIdNum != null && privateComment.trim()) {
+    if (taskIdNum != null && (privateComment.trim() || commentAttachments.length > 0)) {
       try {
-        const created = await adminApi.createComment({ body: privateComment.trim(), task_id: taskIdNum });
-        const mapped = {
-          id: String(created.id),
-          taskId: String(created.task_id || currentTaskIdForComment),
-          userId: String(created.user_id || user.id),
-          comment: created.body || privateComment.trim(),
-          attachments: commentAttachments,
-          isPrivate: true,
-          createdAt: created.created_at || new Date().toISOString(),
-        };
+        let created;
+        if (commentAttachments.length > 0) {
+          const fd = new FormData();
+          fd.append('body', privateComment.trim() || '');
+          fd.append('task_id', String(taskIdNum));
+          let appendedFiles = 0;
+          commentAttachments.forEach((att) => {
+            try {
+              fd.append('attachments[]', dataUrlToFile(att.data, att.name));
+              appendedFiles += 1;
+            } catch (_) {
+              /* تخطّ المرفق التالف */
+            }
+          });
+          if (appendedFiles === 0) {
+            alert('تعذّر تجهيز الملفات للرفع');
+            return;
+          }
+          created = await adminApi.createCommentWithFiles(fd);
+        } else {
+          created = await adminApi.createComment({ body: privateComment.trim(), task_id: taskIdNum });
+        }
+        const mapped = mapApiComment(created);
         setTaskComments((prev) => [
           ...prev.filter((c) => !(c.taskId === currentTaskIdForComment && c.userId === user.id)),
           mapped,
@@ -529,6 +577,7 @@ export default function AdminDashboard() {
         attachments: commentAttachments,
         isPrivate: true,
         createdAt: new Date().toISOString(),
+        fromServer: false,
       },
     ]);
     setPrivateComment('');
@@ -1046,12 +1095,30 @@ export default function AdminDashboard() {
 
   // Users (Admin only)
   const employeeRoleId = (roles || []).find((r) => String(r.name) === 'employee')?.id;
-  const addUser = () => setUserForm({ id: null, email: '', password: '', role: employeeRoleId ?? '', name: '', departmentId: '', mobile: '' });
+  const addUser = () => {
+    setShowEmployeePassword(false);
+    setUserForm({ id: null, email: '', password: '', role: employeeRoleId ?? '', name: '', departmentId: '', mobile: '' });
+  };
   const editUser = (u) => {
+    setShowEmployeePassword(false);
     const roleId = (roles || []).find((r) => String(r.name) === String(u.role) || String(r.id) === String(u.role))?.id ?? u.role;
     setUserForm({ ...u, password: '', role: roleId, departmentId: u.departmentId ?? '' });
   };
-  const cancelUserForm = () => setUserForm(null);
+  const cancelUserForm = () => {
+    setShowEmployeePassword(false);
+    setUserForm(null);
+  };
+  const firstFieldError = (errors, key) => {
+    const v = errors?.[key];
+    if (typeof v === 'string') return v;
+    if (Array.isArray(v) && v.length) return v[0];
+    return '';
+  };
+  /** رسالة Laravel لقاعدة unique على البريد (en) أو ترجمات شائعة — بدون مطابقة عريضة قد تُخطئ */
+  const isEmailUniqueTakenMessage = (text) =>
+    typeof text === 'string' &&
+    (/already been taken/i.test(text) ||
+      /مُستخدمة من قبل|مستخدمة من قبل|مسجل مسبقاً|مسجّل مسبقاً|من قِبل مستخدم آخر/i.test(text));
   const saveUser = async () => {
     if (!userForm?.email?.trim() || !userForm?.name?.trim()) return;
     // التحقق من كلمة المرور عند الإنشاء
@@ -1064,13 +1131,27 @@ export default function AdminDashboard() {
     }
     const emailTrim = userForm.email.trim().toLowerCase();
     const existingByEmail = (users || []).find((u) => String(u.email || '').toLowerCase() === emailTrim);
-    if (existingByEmail && existingByEmail.id !== userForm.id) {
+    const sameUser =
+      userForm.id != null && existingByEmail && String(existingByEmail.id) === String(userForm.id);
+    if (existingByEmail && !sameUser) {
       alert(`البريد مسجّل بالفعل لـ "${existingByEmail.name || 'موظف آخر'}". اختر بريداً مختلفاً أو عدّل ذلك الموظف من القائمة.`);
       return;
     }
     const deptId = userForm.departmentId ? String(userForm.departmentId).trim() || null : null;
-    const frontPayload = { email: userForm.email.trim(), role: userForm.role ?? employeeRoleId ?? 'employee', name: userForm.name.trim(), mobile: userForm.mobile?.trim() || '', departmentId: deptId };
-    const apiPayload = { name: userForm.name.trim(), email: userForm.email.trim(), phone: userForm.mobile?.trim() || '', is_admin: false, department_id: deptId ? Number(deptId) : null };
+    const frontPayload = {
+      email: emailTrim,
+      role: userForm.role ?? employeeRoleId ?? 'employee',
+      name: userForm.name.trim(),
+      mobile: userForm.mobile?.trim() || '',
+      departmentId: deptId,
+    };
+    const apiPayload = {
+      name: userForm.name.trim(),
+      email: emailTrim,
+      phone: userForm.mobile?.trim() || '',
+      is_admin: false,
+      department_id: deptId ? Number(deptId) : null,
+    };
     if (userForm.id) {
       // تحديث مستخدم موجود
       setUsers((prev) => prev.map((x) => (x.id === userForm.id ? { ...x, ...frontPayload } : x)));
@@ -1078,40 +1159,66 @@ export default function AdminDashboard() {
       if (userForm.password?.trim()) updateData.password = userForm.password.trim();
       try {
         await adminApi.updateEmployee(userForm.id, updateData);
-        // حدّث دور المستخدم دائماً عبر مسار super-admin/users/{id}/role (نرسل role_id)
-        if (userForm.role) {
-          await adminApi.updateUserRole(userForm.id, userForm.role);
-        }
       } catch (err) {
-        const msg = err?.data?.errors?.email?.[0] || err?.data?.message || '';
+        const msg = firstFieldError(err?.data?.errors, 'email') || err?.data?.message || '';
         if (msg) {
-          const isTaken = /already been taken|مسجّل|مأخوذ|منوخذ/i.test(msg);
-          alert(isTaken ? 'هذا البريد مسجّل بالفعل لموظف آخر. تحقق من قائمة الموظفين.' : 'خطأ: ' + msg);
+          alert(
+            isEmailUniqueTakenMessage(msg)
+              ? 'هذا البريد مسجّل بالفعل لموظف آخر. تحقق من قائمة الموظفين.'
+              : 'خطأ: ' + msg,
+          );
           return;
         }
       }
+      if (userForm.role) {
+        try {
+          await adminApi.updateUserRole(userForm.id, userForm.role);
+        } catch (roleErr) {
+          alert(
+            getApiError(roleErr, 'تم حفظ بيانات الموظف لكن فشل تحديث الدور (يحتاج صلاحية مدير عام).'),
+          );
+        }
+      }
     } else {
-      // إنشاء مستخدم جديد
+      // إنشاء مستخدم جديد — لا ندمج فشل تعيين الدور مع خطأ إنشاء الحساب (تجنّب إعادة المحاولة برسالة «بريد مكرر» بعد نجاح الإنشاء)
       let newId = String(Date.now());
       try {
         const created = await adminApi.createEmployee({ ...apiPayload, password: userForm.password.trim() });
         newId = String(created?.id || newId);
-        // ضبط دور المستخدم الجديد (يربطه بدور قواعد البيانات + role_user)
-        if (userForm.role) {
-          await adminApi.updateUserRole(newId, userForm.role);
-        }
       } catch (err) {
         const errors = err?.data?.errors || {};
-        const emailErr = errors.email?.[0];
-        const passErr = errors.password?.[0];
+        const emailErr = firstFieldError(errors, 'email');
+        const passErr = firstFieldError(errors, 'password');
         if (emailErr) {
-          const isTaken = /already been taken|مسجّل|مأخوذ|منوخذ/i.test(emailErr);
-          alert(isTaken ? 'هذا البريد مسجّل بالفعل لموظف آخر. تحقق من قائمة الموظفين (قد يكون الاسم مختلفاً).' : 'البريد الإلكتروني: ' + emailErr);
+          if (isEmailUniqueTakenMessage(emailErr)) {
+            await refreshFromAPI?.();
+            alert(
+              'هذا البريد مسجّل مسبقاً في النظام. تم تحديث قائمة الموظفين — راجع القائمة أو جرّب بريداً آخر.',
+            );
+          } else {
+            alert('البريد الإلكتروني: ' + emailErr);
+          }
           return;
         }
-        if (passErr) { alert('كلمة المرور: ' + passErr); return; }
+        if (passErr) {
+          alert('كلمة المرور: ' + passErr);
+          return;
+        }
         const msg = err?.data?.message || 'حدث خطأ أثناء الحفظ';
-        alert(msg); return;
+        alert(msg);
+        return;
+      }
+      if (userForm.role) {
+        try {
+          await adminApi.updateUserRole(newId, userForm.role);
+        } catch (roleErr) {
+          alert(
+            getApiError(
+              roleErr,
+              'تم إنشاء الموظف لكن فشل تعيين الدور (يحتاج صلاحية مدير عام). يمكنك تعديل الدور لاحقاً.',
+            ),
+          );
+        }
       }
       setUsers((prev) => [...prev, { id: newId, ...frontPayload, password: userForm.password }]);
     }
@@ -1964,8 +2071,23 @@ export default function AdminDashboard() {
                                   </DateTimeClickWrap>
                                 </label>
                               </div>
+                              {canEditProductSelection && (
+                                <div className={styles.productBookingAcknowledge}>
+                                  <p className={styles.acknowledgeText}>
+                                    أقر بأنني سأحافظ على المعدات والمنتجات المستلمة أو التي سوف أستلمها قريباً، وأستخدمها بالشكل الصحيح، وأستعيدها في التاريخ والوقت المحددين دون تأخير. وأتحمل مسؤولية أي تلف أو فقدان يلحق بها بسبب إهمالي أو سوء الاستخدام.
+                                  </p>
+                                  <label className={styles.acknowledgeCheck}>
+                                    <input
+                                      type="checkbox"
+                                      checked={taskDetailAcknowledged}
+                                      onChange={(e) => setTaskDetailAcknowledged(e.target.checked)}
+                                    />
+                                    <span>أقر بما أعلاه</span>
+                                  </label>
+                                </div>
+                              )}
                               <div className={styles.productBookingFormActions}>
-                                <button type="button" className={styles.submitBtn} onClick={confirmProductBooking} disabled={!taskDetailAcknowledged}>تأكيد الحجز</button>
+                                <button type="button" className={styles.submitBtn} onClick={confirmProductBooking}>تأكيد الحجز</button>
                                 <button type="button" className={styles.secondaryBtn} onClick={() => setProductBookingForm(null)}>إلغاء</button>
                               </div>
                             </div>
@@ -1975,6 +2097,13 @@ export default function AdminDashboard() {
 
                         <h6 className={styles.subSectionTitle}>صندوق ملاحظات خاص</h6>
                         <div className={styles.commentBox}>
+                          <input
+                            ref={replaceAttachmentRef}
+                            type="file"
+                            className={styles.hiddenInput}
+                            aria-hidden
+                            onChange={onReplaceAttachmentFile}
+                          />
                           {taskDetailComments.length > 0 ? (
                             <div className={styles.commentFeed}>
                               {taskDetailComments.map((c) => (
@@ -1986,17 +2115,42 @@ export default function AdminDashboard() {
                                   {c.comment && <p className={styles.commentText}>{c.comment}</p>}
                                   {c.attachments?.length > 0 && (
                                     <div className={styles.commentAttachList}>
-                                      {c.attachments.map((att, i) => (
-                                        att.type?.startsWith('image/') ? (
-                                          <a key={i} href={att.data} download={att.name} className={styles.commentImgWrap} title={att.name}>
-                                            <img src={att.data} alt={att.name} className={styles.commentImgThumb} />
-                                          </a>
-                                        ) : (
-                                          <a key={i} href={att.data} download={att.name} className={styles.commentFileLink}>
-                                            📎 {att.name}
-                                          </a>
-                                        )
-                                      ))}
+                                      {c.attachments.map((att, i) => {
+                                        const href = att.url || att.data;
+                                        const mime = att.type || '';
+                                        const isImg = mime.startsWith('image/') && href;
+                                        const canReplace = hasPermission('attachments.edit') && c.fromServer === true;
+                                        return (
+                                          <div key={`${c.id}-att-${i}`} className={styles.commentAttachRow}>
+                                            {isImg ? (
+                                              <a href={href} target="_blank" rel="noreferrer" className={styles.commentImgWrap} title={att.name}>
+                                                <img src={href} alt={att.name} className={styles.commentImgThumb} />
+                                              </a>
+                                            ) : (
+                                              <span className={styles.commentFileName}>📎 {att.name}</span>
+                                            )}
+                                            <div className={styles.commentAttachRowActions}>
+                                              {href ? (
+                                                <a href={href} download={att.name} className={styles.commentAttachActionBtn}>
+                                                  تحميل
+                                                </a>
+                                              ) : null}
+                                              {canReplace ? (
+                                                <button
+                                                  type="button"
+                                                  className={styles.commentAttachActionBtn}
+                                                  onClick={() => {
+                                                    replaceAttachmentTargetRef.current = { commentId: c.id, index: i };
+                                                    requestAnimationFrame(() => replaceAttachmentRef.current?.click());
+                                                  }}
+                                                >
+                                                  استبدال
+                                                </button>
+                                              ) : null}
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
                                     </div>
                                   )}
                                 </div>
@@ -2195,38 +2349,11 @@ export default function AdminDashboard() {
                           </div>
                         )}
 
-                        {/* الإقرار: للموظف فقط */}
-                        {canEditProductSelection && (
-                          <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
-                            <p className={styles.acknowledgeText}>
-                              أقر بأنني سأحافظ على المعدات والمنتجات المستلمة أو التي سوف أستلمها قريباً، وأستخدمها بالشكل الصحيح، وأستعيدها في التاريخ والوقت المحددين دون تأخير. وأتحمل مسؤولية أي تلف أو فقدان يلحق بها بسبب إهمالي أو سوء الاستخدام.
-                            </p>
-                            <label className={styles.acknowledgeCheck}>
-                              <input
-                                type="checkbox"
-                                checked={taskDetailAcknowledged}
-                                onChange={(e) => setTaskDetailAcknowledged(e.target.checked)}
-                              />
-                              <span>أقر بما أعلاه</span>
-                            </label>
-                            <button
-                              type="button"
-                              className={styles.submitBtn}
-                              disabled={!taskDetailAcknowledged}
-                              onClick={() => setSelectedBookingId(null)}
-                            >
-                              تم
-                            </button>
-                          </div>
-                        )}
-                        {/* غير الموظف: زر إغلاق بسيط */}
-                        {!canEditProductSelection && (
-                          <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
-                            <button type="button" className={styles.submitBtn} onClick={() => setSelectedBookingId(null)}>
-                              إغلاق
-                            </button>
-                          </div>
-                        )}
+                        <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
+                          <button type="button" className={styles.submitBtn} onClick={() => setSelectedBookingId(null)}>
+                            إغلاق
+                          </button>
+                        </div>
                       </>
                     ) : (
                       <>
@@ -2644,7 +2771,29 @@ export default function AdminDashboard() {
                 </label>
                 <label className={styles.field}>
                   <span>كلمة السر {userForm.id ? '(اتركها فارغة للإبقاء على الحالية)' : ''}</span>
-                  <input type="password" value={userForm.password || ''} onChange={(e) => setUserForm((f) => ({ ...f, password: e.target.value }))} placeholder="كلمة السر" />
+                  {userForm.id ? (
+                    <span className={styles.fieldHintLight}>
+                      لا تُعرض كلمة السر القديمة في الشاشة. فارغ = بدون تغيير؛ اكتب هنا فقط إن أردت كلمة جديدة.
+                    </span>
+                  ) : null}
+                  <div className={styles.pwFieldWrap}>
+                    <input
+                      type={showEmployeePassword ? 'text' : 'password'}
+                      className={styles.pwFieldInput}
+                      value={userForm.password || ''}
+                      onChange={(e) => setUserForm((f) => ({ ...f, password: e.target.value }))}
+                      placeholder="كلمة السر"
+                      autoComplete="new-password"
+                    />
+                    <button
+                      type="button"
+                      className={styles.pwFieldEye}
+                      onClick={() => setShowEmployeePassword((v) => !v)}
+                      aria-label={showEmployeePassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'}
+                    >
+                      {showEmployeePassword ? '🙈' : '👁'}
+                    </button>
+                  </div>
                 </label>
                 <label className={styles.field}>
                   <span>الاسم المعروض</span>

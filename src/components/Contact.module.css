@@ -190,6 +190,12 @@
   background: var(--accent-btn-hover);
 }
 
+.submit:disabled {
+  opacity: 0.75;
+  cursor: wait;
+  pointer-events: none;
+}
+
 .submit:active {
   transform: scale(0.99);
 }

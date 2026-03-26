@@ -392,6 +392,7 @@
 .field input[type="text"],
 .field input[type="email"],
 .field input[type="password"],
+.field input[type="number"],
 .field textarea {
   padding: 0.65rem 1rem;
   font-family: var(--font);
@@ -400,6 +401,31 @@
   border-radius: var(--radius);
   background: var(--bg-white);
   color: var(--text-primary);
+  outline: none;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.field input[type="text"]:focus,
+.field input[type="email"]:focus,
+.field input[type="password"]:focus,
+.field input[type="number"]:focus,
+.field textarea:focus {
+  border-color: var(--primary, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+/* حقل رقمي داخل النماذج: بدون أسهم المتصفح الافتراضية */
+.field input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+
+.field input[type="number"]::-webkit-outer-spin-button,
+.field input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 /* حقل كلمة سر الموظف: نفس ارتفاع باقي الحقول + زر عين (RTL-safe) */
@@ -985,6 +1011,17 @@
 .productBookingInput:focus {
   outline: none;
   border-color: var(--primary);
+}
+
+.productBookingField input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.productBookingField input[type='number']::-webkit-outer-spin-button,
+.productBookingField input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .productBookingAcknowledge {

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useId } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useAppData, mapApiComment, mapApiSupportRequest } from '../context/AppDataContext';
@@ -11,7 +11,12 @@ import styles from './AdminDashboard.module.css';
 function getTabs(role, permissions = {}) {
   const has = (key) => Boolean(permissions[key]);
   const tabs = [{ id: 'profile', label: 'الملف الشخصي' }];
-  if (has('bookings.view'))    tabs.push({ id: 'projects', label: 'المشاريع' });
+  if (has('bookings.view') || has('bookings.viewAssigned')) {
+    tabs.push({
+      id: 'projects',
+      label: has('bookings.view') ? 'المشاريع' : 'باقي المشاريع',
+    });
+  }
   if (has('services.view'))    tabs.push({ id: 'services', label: 'إدارة الفعاليات والخدمات' });
   if (has('blog.view'))        tabs.push({ id: 'blog',     label: 'إدارة المدونة' });
   if (has('departments.view')) tabs.push({ id: 'departments', label: 'الأقسام' });
@@ -152,13 +157,15 @@ export default function AdminDashboard() {
   const navigate = useNavigate();
   const tabs = getTabs(role, user?.permissions || {});
   const seesOnlyAssignedBookings =
-    hasPermission('bookings.view') && !hasPermission('users.view') && !hasPermission('bookings.edit');
+    (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) &&
+    !hasPermission('users.view') &&
+    !hasPermission('bookings.edit');
   const canBookResources = hasPermission('resources.book');
   /** POST /admin/comments يتطلب tasks.add في الباكند (routes/api.php) */
   const canPostAdminTaskComment = hasPermission('tasks.add');
-  /** موظف بـ resources.notes دون tasks.add: مسار /employee/tasks/{id}/comments */
+  /** موظف بـ resources.notes دون tasks.add: مسار /employee/tasks/{id}/comments (الباكند يقيّد المهمة المعيّنة) */
   const canPostEmployeeTaskComment =
-    hasPermission('resources.notes') && seesOnlyAssignedBookings && !canPostAdminTaskComment;
+    hasPermission('resources.notes') && !canPostAdminTaskComment;
   const canUsePrivateCommentBox = canPostAdminTaskComment || canPostEmployeeTaskComment;
   /** رفع مرفقات مع الملاحظة: tasks.add أو attachments.upload (يتوافق مع الباكند) */
   const canAttachFilesToPrivateComment =
@@ -218,6 +225,7 @@ export default function AdminDashboard() {
   const articleFileRef = useRef(null);
   const virtualEventFileRef = useRef(null);
   const productFileRef = useRef(null);
+  const stockQtyDatalistId = useId().replace(/:/g, '_');
 
   // إذا كان التبويب الحالي غير موجود في القائمة (مثلاً إلغاء صلاحية المشاريع)، انتقل لأول تبويب — قبل الرسم لتفادي وميض محتوى غير مسموح
   useLayoutEffect(() => {
@@ -299,38 +307,11 @@ export default function AdminDashboard() {
   const getEmployeesByDepartment = (deptId) =>
     !deptId ? [] : employees.filter((e) => e.departmentId === deptId);
 
-  // معرف الموظف الحالي: من المستخدم أو من قائمة الموظفين (بالاسم) لضمان ظهور الحجوزات
-  const currentEmployeeId =
-    seesOnlyAssignedBookings
-      ? (user?.id ??
-        (users || []).find(
-          (u) => u.role === 'employee' && (String(u.email || '').toLowerCase() === String(user?.email || '').toLowerCase() || String(u.username || '').toLowerCase() === String(user?.username || '').toLowerCase())
-        )?.id)
-      : null;
-
-  // المشاريع: من لا يرى كل الحجوزات يشاهد فقط المشاريع التي لديه فيها مهمة
-  const visibleBookings =
-    seesOnlyAssignedBookings
-      ? (bookings || []).filter((b) =>
-          (tasks || []).some(
-            (t) =>
-              t.bookingId != null &&
-              t.bookingId == b.id &&
-              (String(t.assignedEmployeeId || '') === String(currentEmployeeId || '') ||
-                String(t.assignedEmployeeId || '') === String(user?.id || ''))
-          )
-        )
-      : (bookings || []);
+  // قائمة المشاريع: للموظف يُفلترها الباكند (حجوزات فيها مهمة له). للمدير/المشرف كل الحجوزات.
+  const visibleBookings = bookings || [];
   const selectedBooking = selectedBookingId ? (bookings || []).find((b) => b.id == selectedBookingId) : null;
   const linkedTask = selectedBookingId
-    ? seesOnlyAssignedBookings
-      ? (tasks || []).find(
-          (t) =>
-            t.bookingId == selectedBookingId &&
-            (String(t.assignedEmployeeId || '') === String(currentEmployeeId || '') ||
-              String(t.assignedEmployeeId || '') === String(user?.id || ''))
-        )
-      : (tasks || []).find((t) => t.bookingId == selectedBookingId)
+    ? (tasks || []).find((t) => String(t.bookingId) === String(selectedBookingId))
     : null;
   const taskDetailComments = linkedTask ? (taskComments || []).filter((c) => c.taskId === linkedTask.id && c.isPrivate) : [];
   const taskDetailSupportRequests = linkedTask ? (supportRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
@@ -447,25 +428,34 @@ export default function AdminDashboard() {
     setTaskForm((f) => (f?.id === id ? null : f));
   };
 
-  // Product selection: live status for a task's date range
+  // Product selection: متوفر إذا بقي في المخزون بعد جمع كل الحجوزات المتداخلة مع تواريخ المهمة (مثل الباكند)
   const getProductLiveStatus = (productId, task) => {
     if (!task?.startDate) return 'unavailable';
     const start = task.startDate;
     const end = task.endDate || task.startDate;
-    const otherSelections = (productSelections || []).filter(
-      (s) => s.productId === productId && s.taskId !== task.id
-    );
-    const conflict = otherSelections.some((s) => {
+
+    const prod = (resources || []).find((p) => String(p.id) === String(productId));
+    const totalQty = Math.max(1, parseInt(String(prod?.quantity ?? 1), 10) || 1);
+
+    const overlapping = (productSelections || []).filter((s) => {
+      if (String(s.productId) !== String(productId)) return false;
       const sStart = s.startDate || '';
       const sEnd = s.endDate || s.startDate || '';
+      if (!sStart || !sEnd) return false;
       return sStart <= end && sEnd >= start;
     });
-    const selectedForThis = (productSelections || []).some(
-      (s) => s.taskId === task.id && s.productId === productId
+
+    const reservedSum = overlapping.reduce(
+      (acc, s) => acc + Math.max(1, parseInt(String(s.quantity ?? 1), 10) || 1),
+      0
     );
-    if (selectedForThis) return 'booked_this_date'; // booked for this task
-    if (conflict) return 'booked_this_date'; // booked by another task on same date
-    return 'available';
+
+    const selectedForThis = overlapping.some((s) => String(s.taskId) === String(task.id));
+    if (selectedForThis) return 'booked_this_date';
+
+    const available = totalQty - reservedSum;
+    if (available > 0) return 'available';
+    return 'booked_this_date';
   };
 
   const openProductBookingForm = (taskId, productId, task) => {
@@ -1172,13 +1162,32 @@ export default function AdminDashboard() {
   };
 
   // Products (Admin only) - use resources as products
-  const addProduct = () => setProductForm({ id: null, name: '', description: '', image: '', departmentId: '', usageCap: {} });
-  const editProduct = (p) => { setSelectedProductId(null); setProductForm({ ...p, description: p.description || '', image: p.image || '', departmentId: p.departmentId || '', usageCap: p.usageCap || {} }); };
+  const addProduct = () => setProductForm({ id: null, name: '', description: '', image: '', departmentId: '', quantity: 1, usageCap: {} });
+  const editProduct = (p) => {
+    setSelectedProductId(null);
+    const q = Math.max(1, parseInt(String(p.quantity ?? 1), 10) || 1);
+    setProductForm({ ...p, description: p.description || '', image: p.image || '', departmentId: p.departmentId || '', quantity: q, usageCap: p.usageCap || {} });
+  };
   const cancelProductForm = () => { setProductForm(null); setSelectedProductId(null); };
   const saveProduct = async () => {
     if (!productForm?.name?.trim()) return;
-    const frontPayload = { name: productForm.name, description: productForm.description || '', image: productForm.image || '', departmentId: productForm.departmentId || null, usageCap: productForm.usageCap || {} };
-    const apiPayload = { name: productForm.name, description: productForm.description || '', image: productForm.image || '', category: 'general', quantity: 1, department_id: productForm.departmentId || null };
+    const qty = Math.max(1, parseInt(String(productForm.quantity), 10) || 1);
+    const frontPayload = {
+      name: productForm.name,
+      description: productForm.description || '',
+      image: productForm.image || '',
+      departmentId: productForm.departmentId || null,
+      quantity: qty,
+      usageCap: productForm.usageCap || {},
+    };
+    const apiPayload = {
+      name: productForm.name,
+      description: productForm.description || '',
+      image: productForm.image || '',
+      category: 'general',
+      quantity: qty,
+      department_id: productForm.departmentId || null,
+    };
     if (productForm.id) {
       setResources((prev) => prev.map((x) => (x.id === productForm.id ? { ...x, ...frontPayload } : x)));
       try {
@@ -1192,11 +1201,12 @@ export default function AdminDashboard() {
       try {
         const created = await adminApi.createProduct(apiPayload);
         newId = String(created?.id || newId);
+        const createdQty = Math.max(1, parseInt(String(created?.quantity ?? qty), 10) || qty);
+        setResources((prev) => [...prev, { id: newId, ...frontPayload, quantity: createdQty }]);
       } catch (err) {
         alertApiError(err, 'فشل إضافة المنتج');
         return;
       }
-      setResources((prev) => [...prev, { id: newId, ...frontPayload }]);
     }
     setProductForm(null);
   };
@@ -1560,12 +1570,11 @@ export default function AdminDashboard() {
           </div>
         )}
         {/* --- المشاريع (قائمة الحجوزات) --- */}
-        {activeTab === 'projects' && hasPermission('bookings.view') && (
+        {activeTab === 'projects' && (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) && (
           <section className={styles.section}>
-            <h3 className={styles.sectionTitle}>مشاريع</h3>
-            {seesOnlyAssignedBookings && (
-              <p className={styles.sectionHint}>عرض الحجوزات التي لديك مهمة معينة فيها فقط.</p>
-            )}
+            <h3 className={styles.sectionTitle}>
+              {hasPermission('bookings.view') ? 'مشاريع' : 'باقي المشاريع'}
+            </h3>
             {!bookingForm && hasPermission('bookings.add') && (
               <button type="button" className={styles.addBtn} onClick={addBooking}>+ إضافة مشروع جديد</button>
             )}
@@ -2947,6 +2956,7 @@ export default function AdminDashboard() {
                       <tr>
                         <th>صورة</th>
                         <th>اسم المنتج</th>
+                        <th>الكمية (المخزون)</th>
                         <th>القسم</th>
                         <th>الوصف</th>
                         <th>إجراءات</th>
@@ -2968,6 +2978,7 @@ export default function AdminDashboard() {
                               : <span className={styles.meta}>—</span>}
                           </td>
                           <td><strong>{p.name}</strong></td>
+                          <td>{Math.max(1, parseInt(String(p.quantity ?? 1), 10) || 1)}</td>
                           <td>{deptName(p.departmentId)}</td>
                           <td><span className={styles.meta}>{(p.description || '').slice(0, 40)}{(p.description || '').length > 40 ? '…' : ''}</span></td>
                           <td onClick={(e) => e.stopPropagation()}>
@@ -2994,6 +3005,27 @@ export default function AdminDashboard() {
                 <label className={styles.field}>
                   <span>اسم المنتج</span>
                   <input type="text" value={productForm.name} onChange={(e) => setProductForm((f) => ({ ...f, name: e.target.value }))} placeholder="اسم المنتج" />
+                </label>
+                <label className={styles.field}>
+                  <span>الكمية الإجمالية (المخزون)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    inputMode="numeric"
+                    list={stockQtyDatalistId}
+                    value={productForm.quantity ?? 1}
+                    onChange={(e) => setProductForm((f) => ({ ...f, quantity: e.target.value }))}
+                    onBlur={(e) => {
+                      const v = Math.max(1, Math.min(99999, parseInt(e.target.value, 10) || 1));
+                      setProductForm((f) => ({ ...f, quantity: String(v) }));
+                    }}
+                  />
+                  <datalist id={stockQtyDatalistId}>
+                    {Array.from({ length: 200 }, (_, i) => (
+                      <option key={i + 1} value={i + 1} />
+                    ))}
+                  </datalist>
                 </label>
                 <label className={styles.field}>
                   <span>وصف المنتج</span>

@@ -61,8 +61,9 @@ function pathRequiresToken(path) {
   );
 }
 
-async function request(method, path, body) {
+async function request(method, path, body, fetchOpts = {}) {
   const auth = getAuth();
+  const { signal, ...restFetch } = fetchOpts;
 
   // إذا كان المسار يتطلب توكن ولا يوجد توكن → لا ترسل الطلب
   if (pathRequiresToken(path) && !auth.Authorization) {
@@ -74,6 +75,8 @@ async function request(method, path, body) {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+    ...restFetch,
   });
 
   // إذا انتهت صلاحية التوكن (401 فقط) → امسح وأعد للدخول
@@ -132,10 +135,10 @@ async function requestForm(method, path, formData) {
   return json;
 }
 
-const get  = (path)        => request('GET',    path);
-const post = (path, body)  => request('POST',   path, body);
-const put  = (path, body)  => request('PUT',    path, body);
-const del  = (path)        => request('DELETE', path);
+const get  = (path, fetchOpts)        => request('GET',    path, undefined, fetchOpts);
+const post = (path, body, fetchOpts)  => request('POST',   path, body, fetchOpts);
+const put  = (path, body, fetchOpts)  => request('PUT',    path, body, fetchOpts);
+const del  = (path, fetchOpts)        => request('DELETE', path, undefined, fetchOpts);
 const postForm = (path, formData) => requestForm('POST', path, formData);
 
 // ─── Auth ────────────────────────────────────────────────
@@ -155,7 +158,7 @@ export const publicApi = {
   events:   ()     => get('/events'),
   about:    ()     => get('/about'),
   contact:  (data) => post('/contact', data),
-  booking:  (data) => post('/bookings', data),
+  booking:  (data, fetchOpts) => post('/bookings', data, fetchOpts),
 };
 
 // ─── Admin ───────────────────────────────────────────────
@@ -334,6 +337,10 @@ export const superAdminApi = {
 
 // ─── Employee (employess guard) ──────────────────────────
 export const employeeApi = {
+  /** مهام الموظف الحالي (للعرض مع المشاريع المرتبطة) */
+  tasks: (perPage) => get(`/employee/tasks?per_page=${perPage || 200}&page=1`),
+  /** تعليقات كل مهام الموظف (بديل /admin/comments عند عدم وجود tasks.edit) */
+  allTaskComments: () => get('/employee/task-comments'),
   supportRequests: (perPage) => get(`/employee/support-requests?per_page=${perPage || 200}&page=1`),
   createSupportRequest: (data) => post('/employee/support-requests', data),
   /** تعليق على مهمة الموظف — JSON أو FormData عند وجود مرفقات (يلزم attachments.upload) */

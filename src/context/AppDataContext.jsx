@@ -64,7 +64,16 @@ function mapApiProduct(p) {
     typeof raw === 'string' && raw
       ? (raw.startsWith('data:') || raw.startsWith('http') || raw.startsWith('/storage/') ? raw : `/storage/${raw.replace(/^\/+/, '')}`)
       : '';
-  return { id: String(p.id), name: p.name || '', description: p.description || '', image: img, departmentId: p.department_id ? String(p.department_id) : null, usageCap: {} };
+  const qty = parseInt(String(p.quantity ?? '1'), 10);
+  return {
+    id: String(p.id),
+    name: p.name || '',
+    description: p.description || '',
+    image: img,
+    departmentId: p.department_id ? String(p.department_id) : null,
+    quantity: Number.isFinite(qty) && qty >= 1 ? qty : 1,
+    usageCap: {},
+  };
 }
 function mapApiTask(t) {
   return {
@@ -267,13 +276,18 @@ function getDefaultData() {
 // ترقية المنتجات القديمة (category) إلى الهيكل الجديد (departmentId)
 function upgradeResources(resources) {
   const categoryToDept = { photo: 'dept1', editing: 'dept2', design: 'dept3', events: 'dept4' };
-  return resources.map((r) => ({
-    description: '',
-    image: '',
-    usageCap: {},
-    ...r,
-    departmentId: r.departmentId || categoryToDept[r.category] || null,
-  }));
+  return resources.map((r) => {
+    const q = parseInt(String(r.quantity ?? '1'), 10);
+    const quantity = Number.isFinite(q) && q >= 1 ? q : 1;
+    return {
+      description: '',
+      image: '',
+      usageCap: {},
+      ...r,
+      departmentId: r.departmentId || categoryToDept[r.category] || null,
+      quantity,
+    };
+  });
 }
 
 function mergeLoadedData(parsed) {
@@ -418,7 +432,7 @@ export function AppDataProvider({ children }) {
     const tokenData = getToken();
     if (!tokenData?.token) return;
     if (typeof window !== 'undefined' && window.location.pathname.includes('/admin/login')) return;
-    if (hasPermission('bookings.view')) {
+    if (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) {
       try {
         const bookingsRes = await adminApi.bookings();
         const bList = bookingsRes?.data ?? (Array.isArray(bookingsRes) ? bookingsRes : []);
@@ -521,6 +535,25 @@ export function AppDataProvider({ children }) {
       try {
         const commentsRes = await adminApi.comments(200);
         const cList = commentsRes?.data ?? (Array.isArray(commentsRes) ? commentsRes : []);
+        if (Array.isArray(cList)) {
+          setData((d) => ({ ...d, taskComments: cList.map(mapApiComment) }));
+        }
+      } catch (_) {}
+    } else if (
+      (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) &&
+      !hasPermission('tasks.edit') &&
+      !hasPermission('users.view')
+    ) {
+      try {
+        const tasksRes = await employeeApi.tasks(200);
+        const tList = tasksRes?.data ?? (Array.isArray(tasksRes) ? tasksRes : []);
+        if (Array.isArray(tList)) {
+          setData((d) => ({ ...d, tasks: tList.map(mapApiTask) }));
+        }
+      } catch (_) {}
+      try {
+        const ecRes = await employeeApi.allTaskComments();
+        const cList = ecRes?.data ?? (Array.isArray(ecRes) ? ecRes : []);
         if (Array.isArray(cList)) {
           setData((d) => ({ ...d, taskComments: cList.map(mapApiComment) }));
         }

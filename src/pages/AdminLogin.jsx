@@ -213,9 +213,6 @@ export default function AdminLogin() {
                   هل نسيت كلمة السر؟
                 </button>
               </form>
-              <p className={styles.loginHint}>
-                للتجربة — مدير عام: <code>super_admin@gharab.com</code> / <code>super_admin</code> — مدير: <code>admin@gharab.com</code> / <code>admin</code> — مشرف: <code>supervisor@gharab.com</code> / <code>supervisor</code> — موظف: <code>employee@gharab.com</code> / <code>employee</code>
-              </p>
             </>
           )}
 

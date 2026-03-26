@@ -13,6 +13,7 @@ function Contact() {
   const [form, setForm] = useState({ name: '', mobile: '', service: '', dateFrom: '', dateTo: '', time: '', message: '' });
   const [errors, setErrors] = useState({});
   const [success, setSuccess] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const openPicker = (inputRef) => (e) => {
     const el = inputRef?.current;
@@ -43,7 +44,7 @@ function Contact() {
 
   const handleSubmit = async (ev) => {
     ev.preventDefault();
-    if (!validate()) return;
+    if (!validate() || submitting) return;
 
     const bookingData = {
       name: form.name.trim(),
@@ -55,29 +56,38 @@ function Contact() {
         : null,
     };
 
-    // أرسل للـ API
-    try {
-      await publicApi.booking(bookingData);
-    } catch (_) {
-      // fallback: حفظ محلي
-      setBookings((prev) => [...prev, {
-        id: Date.now(),
-        name: form.name.trim(),
-        email: '',
-        mobile: form.mobile.trim(),
-        subject: form.service,
-        date: form.dateFrom ? `${form.dateFrom} إلى ${form.dateTo || form.dateFrom}` : '',
-        dateFrom: form.dateFrom,
-        dateTo: form.dateTo,
-        time: form.time.trim() || '',
-        status: 'pending',
-        message: form.message.trim(),
-      }]);
-    }
+    const controller = new AbortController();
+    const timeoutMs = 25000;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    setSuccess(true);
-    setForm({ name: '', mobile: '', service: '', dateFrom: '', dateTo: '', time: '', message: '' });
-    setErrors({});
+    setSubmitting(true);
+    try {
+      try {
+        await publicApi.booking(bookingData, { signal: controller.signal });
+      } catch (_) {
+        // شبكة، مهلة، أو رفض السيرفر — احفظ محلياً كما كان سابقاً
+        setBookings((prev) => [...prev, {
+          id: Date.now(),
+          name: form.name.trim(),
+          email: '',
+          mobile: form.mobile.trim(),
+          subject: form.service,
+          date: form.dateFrom ? `${form.dateFrom} إلى ${form.dateTo || form.dateFrom}` : '',
+          dateFrom: form.dateFrom,
+          dateTo: form.dateTo,
+          time: form.time.trim() || '',
+          status: 'pending',
+          message: form.message.trim(),
+        }]);
+      }
+
+      setSuccess(true);
+      setForm({ name: '', mobile: '', service: '', dateFrom: '', dateTo: '', time: '', message: '' });
+      setErrors({});
+    } finally {
+      clearTimeout(timeoutId);
+      setSubmitting(false);
+    }
   };
 
   const handleChange = (field, value) => {
@@ -201,9 +211,10 @@ function Contact() {
               <div className={styles.submitRow}>
                 <button
                   type="submit"
+                  disabled={submitting}
                   className={`${styles.submit} ${isReady ? styles.submitReady : ''}`}
                 >
-                  إرسال
+                  {submitting ? 'جاري الإرسال…' : 'إرسال'}
                 </button>
               </div>
             )}

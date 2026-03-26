@@ -45,7 +45,8 @@ export const PRODUCT_LIVE_STATUS = {
 // --- قائمة الصلاحيات الكاملة ---
 export const ALL_PERMISSIONS = {
   // المشاريع
-  'bookings.view':         'عرض قائمة المشاريع',
+  'bookings.view':         'عرض قائمة المشاريع (الكل)',
+  'bookings.viewAssigned': 'عرض مشاريع الموظف فقط',
   'bookings.add':          'إضافة مشروع جديد',
   'bookings.edit':         'تعديل مشروع (التاريخ والوقت والتفاصيل)',
   'bookings.delete':       'حذف مشروع',
@@ -112,7 +113,7 @@ export const ALL_PERMISSIONS = {
 
 // مجموعات الصلاحيات للعرض في واجهة الإدارة
 export const PERMISSION_GROUPS = [
-  { label: 'المشاريع',             keys: ['bookings.view','bookings.add','bookings.edit','bookings.delete','bookings.changeStatus','bookings.editTaskDate'] },
+  { label: 'المشاريع',             keys: ['bookings.view','bookings.viewAssigned','bookings.add','bookings.edit','bookings.delete','bookings.changeStatus','bookings.editTaskDate'] },
   { label: 'المهام',               keys: ['tasks.add','tasks.edit','tasks.delete','tasks.changeStatus'] },
   { label: 'المنتجات وحجز الموارد', keys: ['resources.viewTable','resources.book','resources.requestMissing','resources.requestBooked','resources.notes','resources.acknowledgment'] },
   { label: 'نظام طلبات الدعم',     keys: ['support.viewEmployeeRequests','support.escalateToAdmin','support.notifyEmployee','support.cancelAndNotify','support.resolveRequest','support.cancelRequest'] },
@@ -159,7 +160,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
     'attachments.edit': true,
   },
   employee: {
-    'bookings.view': true, 'bookings.add': false, 'bookings.edit': false, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.editTaskDate': false,
+    'bookings.view': false, 'bookings.viewAssigned': true, 'bookings.add': false, 'bookings.edit': false, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.editTaskDate': false,
     'tasks.add': false, 'tasks.edit': false, 'tasks.delete': false, 'tasks.changeStatus': false,
     'resources.viewTable': true, 'resources.book': true, 'resources.requestMissing': true, 'resources.requestBooked': true, 'resources.notes': true, 'resources.acknowledgment': true,
     'support.viewEmployeeRequests': false, 'support.escalateToAdmin': false, 'support.notifyEmployee': false, 'support.cancelAndNotify': false, 'support.handleSupervisorRequests': false, 'support.resolveRequest': false, 'support.cancelRequest': false,

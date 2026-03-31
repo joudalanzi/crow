@@ -116,7 +116,7 @@ export const PERMISSION_GROUPS = [
   { label: 'المشاريع',             keys: ['bookings.view','bookings.viewAssigned','bookings.add','bookings.edit','bookings.delete','bookings.changeStatus','bookings.editTaskDate'] },
   { label: 'المهام',               keys: ['tasks.add','tasks.edit','tasks.delete','tasks.changeStatus'] },
   { label: 'المنتجات وحجز الموارد', keys: ['resources.viewTable','resources.book','resources.requestMissing','resources.requestBooked','resources.notes','resources.acknowledgment'] },
-  { label: 'نظام طلبات الدعم',     keys: ['support.viewEmployeeRequests','support.escalateToAdmin','support.notifyEmployee','support.cancelAndNotify','support.resolveRequest','support.cancelRequest'] },
+  { label: 'نظام طلبات الدعم',     keys: ['support.viewEmployeeRequests','support.escalateToAdmin','support.notifyEmployee','support.cancelAndNotify','support.handleSupervisorRequests','support.resolveRequest','support.cancelRequest'] },
   { label: 'الأقسام',              keys: ['departments.view','departments.add','departments.edit','departments.delete'] },
   { label: 'المنتجات (الإدارة)',   keys: ['products.view','products.add','products.edit','products.delete'] },
   { label: 'الموظفين',             keys: ['users.view','users.add','users.edit','users.delete'] },

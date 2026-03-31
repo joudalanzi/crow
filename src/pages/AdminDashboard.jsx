@@ -2491,12 +2491,15 @@ export default function AdminDashboard() {
                               const curIdx = Math.max(0, wfOrder.indexOf(sr.workflowStatus || 'pending_supervisor'));
                               const mainLabels = {
                                 pending_supervisor: 'بانتظار المشرف لمراجعته وإرسال الطلب للمدير',
-                                pending_admin: 'الطلب عند المدير — القرار والتصعيد؛ ثم «تسليم النتيجة للمشرف» فقط (المدير لا يُبلغ الموظف مباشرة)',
+                                /** نص احتياطي فقط — الشرح الطويل لمرحلة المدير يُعرض لمن يتخذ القرار (انظر أسفل) */
+                                pending_admin: 'الطلب عند المدير.',
                                 pending_super_admin: 'الطلب عند المدير العام — احفظ القرار ثم سلّم للمشرف بزر منفصل',
                                 awaiting_supervisor_delivery:
                                   'بعد تسليم المدير: على المشرف إبلاغ الموظف بالنتيجة ثم إنهاء الطلب.',
                                 closed: 'تم إغلاق الطلب',
                               };
+                              const managerStageFullHint =
+                                'الطلب عند المدير — القرار والتصعيد؛ ثم «تسليم النتيجة للمشرف» فقط (المدير لا يُبلغ الموظف مباشرة)';
                               const statusMain = (() => {
                                 if (sr.workflowStatus === 'pending_admin' && sr.adminDecision) {
                                   if (canResolveSupportAsAdmin) {
@@ -2504,6 +2507,14 @@ export default function AdminDashboard() {
                                   }
                                   if (canSupervisorHandleSupport) {
                                     return 'بانتظار المدير ليضغط «تسليم النتيجة للمشرف». بعدها تظهر هنا أزرار إبلاغ الموظف وإنهاء الطلب (سواء كان القرار توفيراً أو إلغاءً).';
+                                  }
+                                }
+                                if (sr.workflowStatus === 'pending_admin' && !sr.adminDecision) {
+                                  if (canResolveSupportAsAdmin) {
+                                    return managerStageFullHint;
+                                  }
+                                  if (canSupervisorHandleSupport) {
+                                    return 'الطلب عند المدير — بانتظار اتخاذ القرار.';
                                   }
                                 }
                                 if (sr.workflowStatus === 'pending_super_admin' && sr.superAdminMessage) {

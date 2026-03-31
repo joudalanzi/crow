@@ -542,7 +542,8 @@ export function AppDataProvider({ children }) {
     } else if (
       (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) &&
       !hasPermission('tasks.edit') &&
-      !hasPermission('users.view')
+      // موظف بصلاحية عرض الموظفين كان يُستثنى هنا فلا تُجلب مهامه → تختفي المهام بعد التحديث
+      (role === 'employee' || !hasPermission('users.view'))
     ) {
       try {
         const tasksRes = await employeeApi.tasks(200);

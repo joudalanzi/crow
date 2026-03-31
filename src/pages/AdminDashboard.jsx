@@ -1,16 +1,24 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useId } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useId, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useAppData, mapApiComment, mapApiSupportRequest } from '../context/AppDataContext';
+import { useAppData, mapApiBooking, mapApiComment, mapApiSupportRequest, mapApiTask } from '../context/AppDataContext';
 import { compressAndReadAsDataUrl } from '../utils/imageStorage';
 import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS, ALL_PERMISSIONS, PERMISSION_GROUPS } from '../constants/roles';
 import { adminApi, employeeApi, supervisorApi, superAdminApi, getToken } from '../utils/api';
+import {
+  deriveBookingLastUpdates,
+  formatRelativeTimeAr,
+  getBookingStatusLabel,
+  bookingStatusBadgeClass,
+} from '../utils/bookingDisplay';
+import { bookingStatusToApi } from '../utils/bookingStatusBridge';
+import { isEmployeeAvailableForWindow, validateEmployeesForProposedTask } from '../utils/employeeTaskAvailability';
 import styles from './AdminDashboard.module.css';
 
 // --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
 function getTabs(role, permissions = {}) {
   const has = (key) => Boolean(permissions[key]);
-  const tabs = [{ id: 'profile', label: 'الملف الشخصي' }];
+  const tabs = [{ id: 'profile', label: 'الملف الشخصي' }, { id: 'notifications', label: 'الإشعارات' }];
   if (has('bookings.view') || has('bookings.viewAssigned')) {
     tabs.push({
       id: 'projects',
@@ -29,11 +37,255 @@ function getTabs(role, permissions = {}) {
   return tabs;
 }
 
+/**
+ * حالات المشروع (واجهة؛ الباكند يكمّل لاحقاً).
+ * بدون «مؤكد» — نفس المعنى يُغطّى بـ مكتمل.
+ */
+const NOTIFICATION_TYPE_LABELS = {
+  task_created: 'مهمة',
+  task_updated: 'تحديث مهمة',
+  task_assigned: 'تعيين',
+  task_updated_notice: 'تحديث مهمة',
+  task_comment: 'تعليق',
+  comment_task: 'تعليق',
+  booking_created: 'مشروع',
+  booking_updated: 'مشروع',
+};
+
+/** تسميات حقول meta القادمة من الـ API (بدل عرض JSON خام) */
+const NOTIFICATION_META_LABELS = {
+  task_id: 'رقم المهمة',
+  booking_id: 'رقم المشروع (الحجز)',
+  comment_id: 'رقم التعليق',
+  project_id: 'رقم المشروع',
+};
+
 const STATUS_OPTIONS_BOOKING = [
   { value: 'pending', label: 'قيد المراجعة' },
-  { value: 'confirmed', label: 'مؤكد' },
+  { value: 'in_progress', label: 'قيد التنفيذ' },
+  { value: 'completed', label: 'مكتمل' },
   { value: 'cancelled', label: 'ملغي' },
 ];
+
+function displayBookingField(v) {
+  if (v == null) return '—';
+  const s = String(v).trim();
+  return s || '—';
+}
+
+/** مقارنة حجزين (شكل الواجهة) لاستخراج الحقول التي تغيّرت — لسجل «آخر تحديث للمشروع». */
+function buildBookingFieldDiffs(prev, next, statusOptions) {
+  if (!prev || !next) return [];
+  const rows = [];
+  const same = (a, b) => displayBookingField(a) === displayBookingField(b);
+
+  if (!same(prev.status, next.status)) {
+    rows.push({
+      field: 'الحالة',
+      fromLabel: getBookingStatusLabel(prev.status, statusOptions),
+      toLabel: getBookingStatusLabel(next.status, statusOptions),
+    });
+  }
+  if (!same(prev.name, next.name)) {
+    rows.push({
+      field: 'الاسم',
+      fromLabel: displayBookingField(prev.name),
+      toLabel: displayBookingField(next.name),
+    });
+  }
+  if (!same(prev.subject, next.subject)) {
+    rows.push({
+      field: 'الخدمة',
+      fromLabel: displayBookingField(prev.subject),
+      toLabel: displayBookingField(next.subject),
+    });
+  }
+  if (!same(prev.dateFrom, next.dateFrom)) {
+    rows.push({
+      field: 'تاريخ البداية',
+      fromLabel: displayBookingField(prev.dateFrom),
+      toLabel: displayBookingField(next.dateFrom),
+    });
+  }
+  if (!same(prev.dateTo, next.dateTo)) {
+    rows.push({
+      field: 'تاريخ النهاية',
+      fromLabel: displayBookingField(prev.dateTo),
+      toLabel: displayBookingField(next.dateTo),
+    });
+  }
+  if (!same(prev.time, next.time)) {
+    rows.push({
+      field: 'الوقت',
+      fromLabel: displayBookingField(prev.time),
+      toLabel: displayBookingField(next.time),
+    });
+  }
+  if (!same(prev.message, next.message)) {
+    rows.push({
+      field: 'الملاحظة',
+      fromLabel: displayBookingField(prev.message),
+      toLabel: displayBookingField(next.message),
+    });
+  }
+  const prevContact = displayBookingField(prev.mobile || prev.email);
+  const nextContact = displayBookingField(next.mobile || next.email);
+  if (prevContact !== nextContact) {
+    rows.push({
+      field: 'التواصل',
+      fromLabel: prevContact,
+      toLabel: nextContact,
+    });
+  }
+  return rows;
+}
+
+/** معرّف المشروع (الحجز) المرتبط بمهمة — لسجل «آخر تحديث» عند حجز/إلغاء منتج */
+function bookingIdFromTaskId(tasks, taskId) {
+  const t = (tasks || []).find((x) => String(x.id) === String(taskId));
+  return t?.bookingId != null ? String(t.bookingId) : null;
+}
+
+const MAX_PROJECT_ACTIVITY = 60;
+
+/** دمج حدث جديد في بداية قائمة نشاط المشروع */
+function pushActivityEntry(prev, bookingId, entry) {
+  const bid = String(bookingId);
+  const list = Array.isArray(prev[bid]) ? [...prev[bid]] : [];
+  list.unshift({
+    at: entry.at || new Date().toISOString(),
+    byName: entry.byName || '—',
+    changes: Array.isArray(entry.changes) ? entry.changes : [],
+    optimistic: Boolean(entry.optimistic),
+  });
+  return { ...prev, [bid]: list.slice(0, MAX_PROJECT_ACTIVITY) };
+}
+
+/** بعد نجاح السيرفر: إزالة أول حدث متفائل ثم إضافة النسخة النهائية (أو دمج التغييرات) */
+function replaceOrMergeOptimisticActivity(prev, bookingId, { at, byName, changes }) {
+  const bid = String(bookingId);
+  const list = Array.isArray(prev[bid]) ? [...prev[bid]] : [];
+  const optimisticSnap = list[0]?.optimistic ? list[0] : null;
+  if (list[0]?.optimistic) list.shift();
+  const finalChanges = changes.length ? changes : optimisticSnap?.changes || [];
+  if (!finalChanges.length) return { ...prev, [bid]: list };
+  return pushActivityEntry({ ...prev, [bid]: list }, bid, {
+    at,
+    byName,
+    changes: finalChanges,
+  });
+}
+
+function removeOptimisticHead(prev, bookingId) {
+  const bid = String(bookingId);
+  const list = Array.isArray(prev[bid]) ? [...prev[bid]] : [];
+  if (list[0]?.optimistic) list.shift();
+  return { ...prev, [bid]: list };
+}
+
+/** رسائل سجل النشاط لتعيين الموظفين — إضافة / إزالة / استبدال / تعديل مختلط */
+function buildEmployeeAssignmentActivityRows(prevIds, nextIds, nameOf) {
+  const prevSet = new Set(prevIds.map(String));
+  const nextSet = new Set(nextIds.map(String));
+  const added = nextIds.filter((id) => !prevSet.has(String(id)));
+  const removed = prevIds.filter((id) => !nextSet.has(String(id)));
+  const names = (ids) => ids.map((id) => nameOf(id)).join('، ') || '—';
+
+  if (added.length === 0 && removed.length === 0) return [];
+
+  const oneForOneSwap =
+    prevIds.length === 1 &&
+    nextIds.length === 1 &&
+    added.length === 1 &&
+    removed.length === 1 &&
+    String(added[0]) !== String(removed[0]);
+
+  if (oneForOneSwap) {
+    return [
+      {
+        field: 'تعيين الموظفين',
+        fromLabel: '—',
+        toLabel: `تم تغيير الموظف المعيّن من «${names(removed)}» إلى «${names(added)}»`,
+      },
+    ];
+  }
+
+  if (added.length && removed.length) {
+    return [
+      {
+        field: 'تعيين الموظفين',
+        fromLabel: '—',
+        toLabel: `تم تحديث تعيين الموظفين: تم إضافة ${names(added)}؛ تم إزالة ${names(removed)}`,
+      },
+    ];
+  }
+
+  if (added.length) {
+    const toLabel =
+      added.length === 1
+        ? `تم إضافة «${names(added)}» إلى المشروع`
+        : `تم إضافة الموظفين التاليين إلى المشروع: ${names(added)}`;
+    return [{ field: 'تعيين الموظفين', fromLabel: '—', toLabel }];
+  }
+
+  const toLabel =
+    removed.length === 1
+      ? `تم إزالة «${names(removed)}» من المشروع`
+      : `تم إزالة الموظفين التاليين من المشروع: ${names(removed)}`;
+  return [{ field: 'تعيين الموظفين', fromLabel: '—', toLabel }];
+}
+
+function buildTaskFieldDiffs(prev, next, nameOfUser) {
+  const nf = displayBookingField;
+  const nameOf = typeof nameOfUser === 'function' ? nameOfUser : (id) => String(id);
+  if (!prev || !next) return [];
+  const rows = [];
+  if (nf(prev.name) !== nf(next.name)) {
+    rows.push({ field: 'اسم المهمة', fromLabel: nf(prev.name), toLabel: nf(next.name) });
+  }
+  if (nf(prev.description) !== nf(next.description)) {
+    rows.push({ field: 'وصف المهمة', fromLabel: nf(prev.description), toLabel: nf(next.description) });
+  }
+  if (nf(prev.status) !== nf(next.status)) {
+    rows.push({
+      field: 'حالة المهمة',
+      fromLabel: TASK_STATUS_LABELS[prev.status] || nf(prev.status),
+      toLabel: TASK_STATUS_LABELS[next.status] || nf(next.status),
+    });
+  }
+  if (nf(prev.startDate) !== nf(next.startDate)) {
+    rows.push({ field: 'تاريخ البدء', fromLabel: nf(prev.startDate), toLabel: nf(next.startDate) });
+  }
+  if (nf(prev.endDate) !== nf(next.endDate)) {
+    rows.push({ field: 'تاريخ الانتهاء', fromLabel: nf(prev.endDate), toLabel: nf(next.endDate) });
+  }
+  if (nf(prev.time) !== nf(next.time)) {
+    rows.push({ field: 'وقت المهمة', fromLabel: nf(prev.time), toLabel: nf(next.time) });
+  }
+  if (nf(prev.timeEnd) !== nf(next.timeEnd)) {
+    rows.push({ field: 'نهاية وقت المهمة', fromLabel: nf(prev.timeEnd), toLabel: nf(next.timeEnd) });
+  }
+  const prevIds = [
+    ...new Set(
+      [...(Array.isArray(prev.assignedEmployeeIds) ? prev.assignedEmployeeIds : []), prev.assignedEmployeeId].filter(
+        Boolean
+      )
+    ),
+  ].map(String);
+  const nextIds = [
+    ...new Set(
+      [...(Array.isArray(next.assignedEmployeeIds) ? next.assignedEmployeeIds : []), next.assignedEmployeeId].filter(
+        Boolean
+      )
+    ),
+  ].map(String);
+  const prevKey = [...prevIds].sort().join('|');
+  const nextKey = [...nextIds].sort().join('|');
+  if (prevKey !== nextKey) {
+    rows.push(...buildEmployeeAssignmentActivityRows(prevIds, nextIds, nameOf));
+  }
+  return rows;
+}
 
 function inferBookingType(subject = '') {
   const s = (subject || '').toLowerCase();
@@ -52,6 +304,37 @@ function toDateOnly(val) {
   const d = new Date(s);
   if (Number.isNaN(d.getTime())) return '';
   return d.toISOString().slice(0, 10);
+}
+
+/** صف افتراضي في جدول «كل موظف» من حقول المهمة العامة */
+function defaultEmployeeScheduleRow(f) {
+  return {
+    startDate: f.startDate || '',
+    endDate: f.endDate || '',
+    time: f.time || '',
+    timeEnd: f.timeEnd || '',
+  };
+}
+
+/** نافذة التوفر/الحفظ لموظف محدد (جدول لكل موظف أو الحقول العامة إن لم يُحدد أحد) */
+function proposedForEmployeeFromTaskForm(f, employeeId) {
+  const sid = String(employeeId);
+  const hasMulti = Array.isArray(f.assignedEmployeeIds) && f.assignedEmployeeIds.length > 0;
+  const es = f.employeeSchedules?.[sid] ?? f.employeeSchedules?.[employeeId];
+  if (hasMulti && es) {
+    return {
+      startDate: es.startDate || '',
+      endDate: es.endDate || es.startDate || '',
+      time: es.time || '',
+      timeEnd: es.timeEnd || '',
+    };
+  }
+  return {
+    startDate: f.startDate || '',
+    endDate: f.endDate || '',
+    time: f.time || '',
+    timeEnd: f.timeEnd || '',
+  };
 }
 
 /** غلاف يجعل النقر في أي مكان على الحقل يفتح منتقي التاريخ/الوقت */
@@ -150,6 +433,8 @@ export default function AdminDashboard() {
     setTaskComments,
     supportRequests = [],
     setSupportRequests,
+    projectActivityLogById = {},
+    setProjectActivityLogById,
     roles = [],
     setRoles,
     refreshFromAPI,
@@ -160,6 +445,9 @@ export default function AdminDashboard() {
     (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) &&
     !hasPermission('users.view') &&
     !hasPermission('bookings.edit');
+  /** موظف معيّن: يغلق المشروع كـ «مكتمل» دون صلاحية تغيير الحالة الكاملة */
+  const canEmployeeCompleteBooking =
+    hasPermission('bookings.completeAssigned') && !hasPermission('bookings.changeStatus');
   const canBookResources = hasPermission('resources.book');
   /** POST /admin/comments يتطلب tasks.add في الباكند (routes/api.php) */
   const canPostAdminTaskComment = hasPermission('tasks.add');
@@ -221,6 +509,16 @@ export default function AdminDashboard() {
   const [superAdminResolutionTexts, setSuperAdminResolutionTexts] = useState({});
   const [taskEmployeeSearch, setTaskEmployeeSearch] = useState('');
   const [taskEmployeeDropdownOpen, setTaskEmployeeDropdownOpen] = useState(false);
+  /** تنبيه فوري عند النقر على صف موظف غير متاح (محظور الاختيار) */
+  const [taskEmployeeClickHint, setTaskEmployeeClickHint] = useState(null);
+  const [notificationsFeed, setNotificationsFeed] = useState({
+    items: [],
+    loading: false,
+    page: 1,
+    lastPage: 1,
+    error: null,
+  });
+  const [projectSearchQuery, setProjectSearchQuery] = useState('');
   const serviceFileRef = useRef(null);
   const articleFileRef = useRef(null);
   const virtualEventFileRef = useRef(null);
@@ -274,6 +572,36 @@ export default function AdminDashboard() {
     }
   }, [activeTab, user]);
 
+  const seesAllSystemNotifications = Boolean(user?.is_admin) || user?.role === 'super_admin';
+
+  const loadNotificationsPage = async (page = 1) => {
+    setNotificationsFeed((s) => ({ ...s, loading: true, error: null }));
+    try {
+      const res = await adminApi.notifications(page, 30);
+      const data = Array.isArray(res?.data) ? res.data : [];
+      const lastPage = res?.last_page ?? 1;
+      setNotificationsFeed((s) => ({
+        items: page === 1 ? data : [...s.items, ...data],
+        loading: false,
+        page,
+        lastPage: lastPage,
+        error: null,
+      }));
+    } catch (err) {
+      const msg =
+        err?.data?.message ||
+        err?.data?.error ||
+        (err?.status === 403 ? 'لا صلاحية لعرض الإشعارات أو انتهت الجلسة.' : null) ||
+        'تعذّر تحميل الإشعارات. تحقق من الاتصال بالسيرفر ثم أعد المحاولة.';
+      setNotificationsFeed((s) => ({ ...s, loading: false, error: msg }));
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'notifications' || !user) return;
+    loadNotificationsPage(1);
+  }, [activeTab, user?.id]);
+
   // عند فتح تبويب الأدوار: جلب أحدث الأدوار من الـ API
   useEffect(() => {
     if (activeTab !== 'roles') return;
@@ -315,6 +643,10 @@ export default function AdminDashboard() {
     : null;
   const taskDetailComments = linkedTask ? (taskComments || []).filter((c) => c.taskId === linkedTask.id && c.isPrivate) : [];
   const taskDetailSupportRequests = linkedTask ? (supportRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
+  /** عمود «آخر تحديث» + التعليقات جنباً إلى جنب؛ إن لم يُعرض اللوح نُبقي السطر في بطاقة المشروع */
+  const showProjectCommentsLogPanel =
+    Boolean(linkedTask) &&
+    (taskDetailComments.length > 0 || canUsePrivateCommentBox || hasPermission('tasks.edit'));
 
   const handleLogout = () => {
     logout();
@@ -336,6 +668,8 @@ export default function AdminDashboard() {
       startDate: booking?.dateFrom || booking?.date?.split?.(' ')?.[0] || '',
       endDate: booking?.dateTo || booking?.date?.split?.(' ')?.[0] || '',
       time: booking?.time || '',
+      timeEnd: '',
+      employeeSchedules: {},
       status: TASK_STATUS.PENDING,
       bookingId: forBookingId || null,
       createdAt: new Date().toISOString(),
@@ -351,15 +685,105 @@ export default function AdminDashboard() {
           time: booking.time || t.time || '',
         }
       : {};
+    const assignedEmployeeIds = Array.isArray(t.assignedEmployeeIds)
+      ? t.assignedEmployeeIds
+      : (t.assignedEmployeeId ? [String(t.assignedEmployeeId)] : []);
+    let employeeSchedules =
+      t.employeeSchedules && typeof t.employeeSchedules === 'object' && !Array.isArray(t.employeeSchedules)
+        ? { ...t.employeeSchedules }
+        : {};
+    for (const id of assignedEmployeeIds) {
+      const sid = String(id);
+      if (!employeeSchedules[sid]) {
+        employeeSchedules[sid] = {
+          startDate: t.startDate || fromBooking.startDate || '',
+          endDate: t.endDate || fromBooking.endDate || '',
+          time: t.time || fromBooking.time || '',
+          timeEnd: t.timeEnd || '',
+        };
+      }
+    }
     setTaskForm({
       ...t,
       departmentIds: Array.isArray(t.departmentIds) ? t.departmentIds : (t.departmentId ? [String(t.departmentId)] : []),
-      assignedEmployeeIds: Array.isArray(t.assignedEmployeeIds) ? t.assignedEmployeeIds : (t.assignedEmployeeId ? [String(t.assignedEmployeeId)] : []),
+      assignedEmployeeIds,
+      employeeSchedules,
       ...fromBooking,
       updatedAt: new Date().toISOString(),
     });
   };
   const cancelTaskForm = () => setTaskForm(null);
+
+  const taskEmployeeConflictInfo = useMemo(() => {
+    if (!taskForm) return { selectedConflicts: [] };
+    const excludeId = taskForm.id && /^\d+$/.test(String(taskForm.id)) ? taskForm.id : null;
+    const ids = Array.isArray(taskForm.assignedEmployeeIds) ? taskForm.assignedEmployeeIds : [];
+    const proposedByEmp = {};
+    for (const id of ids) {
+      proposedByEmp[String(id)] = proposedForEmployeeFromTaskForm(taskForm, id);
+    }
+    const selectedConflicts = [];
+    for (const id of ids) {
+      const r = isEmployeeAvailableForWindow(String(id), proposedByEmp[String(id)], tasks, excludeId);
+      if (!r.ok) {
+        const u = (users || []).find((x) => String(x.id) === String(id));
+        selectedConflicts.push({
+          id: String(id),
+          name: u?.name || u?.email || id,
+          message: r.message || '',
+        });
+      }
+    }
+    return { selectedConflicts };
+  }, [taskForm, tasks, users]);
+
+  useEffect(() => {
+    setTaskEmployeeClickHint(null);
+  }, [
+    taskForm?.startDate,
+    taskForm?.endDate,
+    taskForm?.time,
+    taskForm?.timeEnd,
+    taskForm?.assignedEmployeeIds?.join(','),
+    taskForm?.employeeSchedules && JSON.stringify(taskForm.employeeSchedules),
+    taskForm?.id,
+  ]);
+
+  /** تغيير حالة المهمة → توحيد حالة المشروع في الجدول (نفس القيم في الواجهة) */
+  const syncBookingStatusFromTask = async (bookingIdStr, taskStatusUi) => {
+    if (!bookingIdStr || !/^\d+$/.test(String(bookingIdStr))) return;
+    if (!hasPermission('bookings.edit') && !hasPermission('bookings.changeStatus')) return;
+    try {
+      await adminApi.updateBooking(bookingIdStr, { status: bookingStatusToApi(taskStatusUi) });
+      setBookings((prev) =>
+        (prev || []).map((b) =>
+          String(b.id) === String(bookingIdStr) ? { ...b, status: taskStatusUi } : b
+        )
+      );
+    } catch (_) {}
+  };
+
+  /** تغيير حالة المشروع → مواءمة كل المهام المرتبطة بنفس الحالة */
+  const syncTasksStatusFromBooking = async (bookingIdStr, bookingUiStatus) => {
+    if (!bookingIdStr) return;
+    const related = (tasks || []).filter((t) => String(t.bookingId) === String(bookingIdStr));
+    if (related.length === 0) return;
+    if (!hasPermission('tasks.edit') && !hasPermission('tasks.changeStatus')) return;
+    for (const t of related) {
+      if (!/^\d+$/.test(String(t.id))) continue;
+      try {
+        await adminApi.updateTask(t.id, { status: bookingUiStatus });
+      } catch (_) {}
+    }
+    setTasks((prev) =>
+      (prev || []).map((tt) =>
+        String(tt.bookingId) === String(bookingIdStr)
+          ? { ...tt, status: bookingUiStatus, updatedAt: new Date().toISOString() }
+          : tt
+      )
+    );
+  };
+
   const saveTask = async () => {
     if (!taskForm?.name?.trim()) return;
     const employeeIds = Array.isArray(taskForm.assignedEmployeeIds) ? taskForm.assignedEmployeeIds.filter((x) => /^\d+$/.test(String(x))) : [];
@@ -367,6 +791,24 @@ export default function AdminDashboard() {
       employeeIds.length > 0
         ? Number(employeeIds[0])
         : (taskForm.assignedEmployeeId && /^\d+$/.test(String(taskForm.assignedEmployeeId)) ? Number(taskForm.assignedEmployeeId) : null);
+    const proposedByEmp = {};
+    for (const id of employeeIds) {
+      proposedByEmp[String(id)] = proposedForEmployeeFromTaskForm(taskForm, id);
+    }
+    for (const id of employeeIds) {
+      const p = proposedByEmp[String(id)];
+      if (!p?.startDate?.trim()) {
+        setTaskEmployeeClickHint('حدد «من تاريخ» لكل موظف في الجدول.');
+        return;
+      }
+    }
+    const excludeId = taskForm.id && /^\d+$/.test(String(taskForm.id)) ? taskForm.id : null;
+    const preCheck = validateEmployeesForProposedTask(employeeIds, proposedByEmp, tasks, excludeId);
+    if (!preCheck.ok) {
+      setTaskEmployeeClickHint(preCheck.message || 'موظف غير متاح في هذه الفترة.');
+      return;
+    }
+    const firstWin = employeeIds.length ? proposedForEmployeeFromTaskForm(taskForm, employeeIds[0]) : null;
     const apiPayload = {
       name: taskForm.name.trim(),
       description: taskForm.description?.trim() || null,
@@ -375,22 +817,70 @@ export default function AdminDashboard() {
       project_id: !taskForm.bookingId && taskForm.projectId && /^\d+$/.test(String(taskForm.projectId)) ? Number(taskForm.projectId) : null,
       employee_id: primaryEmployeeId,
       employee_ids: employeeIds.map((x) => Number(x)),
-      start_date: taskForm.startDate || null,
-      end_date: taskForm.endDate || null,
-      time: taskForm.time?.trim() || null,
+      start_date: firstWin?.startDate || taskForm.startDate || null,
+      end_date: firstWin?.endDate || firstWin?.startDate || taskForm.endDate || null,
+      time: (firstWin?.time || taskForm.time)?.trim() || null,
+      time_end: (firstWin?.timeEnd || taskForm.timeEnd)?.trim() || null,
     };
+    if (employeeIds.length > 0) {
+      apiPayload.employee_schedules = employeeIds.map((id) => {
+        const p = proposedForEmployeeFromTaskForm(taskForm, id);
+        return {
+          employee_id: Number(id),
+          start_date: p.startDate || null,
+          end_date: p.endDate || p.startDate || null,
+          time: p.time?.trim() || null,
+          time_end: p.timeEnd?.trim() || null,
+        };
+      });
+    }
     const isDbId = taskForm.id && /^\d+$/.test(String(taskForm.id));
+    const nameOf = (uid) => (users || []).find((u) => String(u.id) === String(uid))?.name || uid;
     try {
       if (isDbId) {
+        const prevT = (tasks || []).find((x) => String(x.id) === String(taskForm.id));
         const updated = await adminApi.updateTask(taskForm.id, apiPayload);
-        const mappedEmployeeIds = Array.isArray(updated?.employees) ? updated.employees.map((e) => String(e.id)) : [];
-        const mapped = { id: String(updated.id), name: updated.name, description: updated.description || '', bookingId: updated.booking_id != null ? String(updated.booking_id) : (updated.project_id != null ? String(updated.project_id) : null), departmentId: null, assignedEmployeeId: updated.employee_id != null ? String(updated.employee_id) : null, assignedEmployeeIds: mappedEmployeeIds, startDate: toDateOnly(updated.start_date) || '', endDate: toDateOnly(updated.end_date) || '', time: updated.time || '', status: updated.status || 'pending', createdAt: updated.created_at, updatedAt: updated.updated_at };
+        const mapped = mapApiTask(updated);
         setTasks((prev) => prev.map((x) => (x.id === taskForm.id ? mapped : x)));
+        const bid = mapped.bookingId ? String(mapped.bookingId) : null;
+        if (bid && prevT) {
+          const diffs = buildTaskFieldDiffs(prevT, mapped, nameOf);
+          if (diffs.length) {
+            setProjectActivityLogById((p) =>
+              pushActivityEntry(p, bid, {
+                at: new Date().toISOString(),
+                byName: user?.name || '—',
+                changes: diffs,
+              })
+            );
+          }
+        }
+        if (bid && (!prevT || prevT.status !== mapped.status)) {
+          await syncBookingStatusFromTask(bid, mapped.status);
+        }
       } else {
         const created = await adminApi.createTask(apiPayload);
-        const mappedEmployeeIds = Array.isArray(created?.employees) ? created.employees.map((e) => String(e.id)) : [];
-        const mapped = { id: String(created.id), name: created.name, description: created.description || '', bookingId: created.booking_id != null ? String(created.booking_id) : (created.project_id != null ? String(created.project_id) : null), departmentId: null, assignedEmployeeId: created.employee_id != null ? String(created.employee_id) : null, assignedEmployeeIds: mappedEmployeeIds, startDate: toDateOnly(created.start_date) || '', endDate: toDateOnly(created.end_date) || '', time: created.time || '', status: created.status || 'pending', createdAt: created.created_at, updatedAt: created.updated_at };
+        const mapped = mapApiTask(created);
         setTasks((prev) => [...prev, mapped]);
+        const bid = mapped.bookingId ? String(mapped.bookingId) : null;
+        if (bid) {
+          setProjectActivityLogById((p) =>
+            pushActivityEntry(p, bid, {
+              at: new Date().toISOString(),
+              byName: user?.name || '—',
+              changes: [
+                {
+                  field: 'المهمة',
+                  fromLabel: '—',
+                  toLabel: `إضافة: ${displayBookingField(mapped.name)}`,
+                },
+              ],
+            })
+          );
+        }
+        if (bid) {
+          await syncBookingStatusFromTask(bid, mapped.status);
+        }
       }
       setTaskForm(null);
     } catch (err) {
@@ -398,6 +888,8 @@ export default function AdminDashboard() {
     }
   };
   const updateTaskStatus = async (taskId, status) => {
+    const prevTask = (tasks || []).find((t) => String(t.id) === String(taskId));
+    const bid = prevTask?.bookingId != null ? String(prevTask.bookingId) : null;
     if (/^\d+$/.test(String(taskId))) {
       try {
         await adminApi.updateTask(taskId, { status });
@@ -408,6 +900,24 @@ export default function AdminDashboard() {
         t.id === taskId ? { ...t, status, updatedAt: new Date().toISOString() } : t
       )
     );
+    if (bid && prevTask && prevTask.status !== status) {
+      setProjectActivityLogById((p) =>
+        pushActivityEntry(p, bid, {
+          at: new Date().toISOString(),
+          byName: user?.name || '—',
+          changes: [
+            {
+              field: 'حالة المهمة',
+              fromLabel: TASK_STATUS_LABELS[prevTask.status] || displayBookingField(prevTask.status),
+              toLabel: TASK_STATUS_LABELS[status] || displayBookingField(status),
+            },
+          ],
+        })
+      );
+    }
+    if (bid) {
+      await syncBookingStatusFromTask(bid, status);
+    }
   };
   const deleteTask = async (id) => {
     if (!window.confirm('هل أنت متأكد من حذف هذه المهمة؟')) return;
@@ -419,6 +929,22 @@ export default function AdminDashboard() {
         alertApiError(err, 'فشل حذف المهمة');
         return;
       }
+    }
+    const delBid = taskToDelete?.bookingId != null ? String(taskToDelete.bookingId) : null;
+    if (delBid) {
+      setProjectActivityLogById((p) =>
+        pushActivityEntry(p, delBid, {
+          at: new Date().toISOString(),
+          byName: user?.name || '—',
+          changes: [
+            {
+              field: 'المهمة',
+              fromLabel: displayBookingField(taskToDelete?.name) || '—',
+              toLabel: 'تم الحذف',
+            },
+          ],
+        })
+      );
     }
     setTasks((prev) => prev.filter((t) => t.id !== id));
     setProductSelections((prev) => prev.filter((p) => p.taskId !== id));
@@ -464,9 +990,35 @@ export default function AdminDashboard() {
     if (status === 'booked_this_date' && !existing) return;
     if (existing) {
       setProductSelections((prev) => prev.filter((s) => !(s.taskId === taskId && s.productId === productId)));
-      const bookingId = existing.id && /^\d+$/.test(String(existing.id)) ? Number(existing.id) : null;
-      if (bookingId != null) {
-        adminApi.deleteProductBooking(bookingId).catch(() => {});
+      const pbServerId = existing.id && /^\d+$/.test(String(existing.id)) ? Number(existing.id) : null;
+      const bid = bookingIdFromTaskId(tasks, taskId);
+      const productName =
+        (resources || []).find((p) => String(p.id) === String(productId))?.name?.trim() || 'منتج';
+      const writeCancelLog = () => {
+        if (!bid) return;
+        setProjectActivityLogById((p) =>
+          pushActivityEntry(p, bid, {
+            at: new Date().toISOString(),
+            byName: user?.name || '—',
+            changes: [
+              {
+                field: 'حجز الموارد',
+                fromLabel: `محجوز: ${productName}`,
+                toLabel: 'إلغاء الحجز',
+              },
+            ],
+          })
+        );
+      };
+      if (pbServerId != null) {
+        void (async () => {
+          try {
+            await adminApi.deleteProductBooking(pbServerId);
+            writeCancelLog();
+          } catch (_) {}
+        })();
+      } else {
+        writeCancelLog();
       }
       return;
     }
@@ -513,6 +1065,26 @@ export default function AdminDashboard() {
             endTime,
           },
         ]);
+        const bid = bookingIdFromTaskId(tasks, taskId);
+        const productName =
+          (resources || []).find((p) => String(p.id) === String(productId))?.name?.trim() || 'منتج';
+        const range =
+          sd && ed && ed !== sd ? `${sd} → ${ed}` : sd || '';
+        if (bid) {
+          setProjectActivityLogById((p) =>
+            pushActivityEntry(p, bid, {
+              at: new Date().toISOString(),
+              byName: user?.name || '—',
+              changes: [
+                {
+                  field: 'حجز الموارد',
+                  fromLabel: '—',
+                  toLabel: `محجوز: ${productName} — كمية ${qty}${range ? ` — ${range}` : ''}`,
+                },
+              ],
+            })
+          );
+        }
         setProductBookingForm(null);
         return;
       } catch (err) {
@@ -533,6 +1105,30 @@ export default function AdminDashboard() {
         endTime,
       },
     ]);
+    {
+      const bid = bookingIdFromTaskId(tasks, taskId);
+      const productName =
+        (resources || []).find((p) => String(p.id) === String(productId))?.name?.trim() || 'منتج';
+      const sd = toDateOnly(startDate);
+      const ed = toDateOnly(endDate || startDate);
+      const qty = Math.max(1, parseInt(String(quantity), 10) || 1);
+      const range = sd && ed && ed !== sd ? `${sd} → ${ed}` : sd || '';
+      if (bid) {
+        setProjectActivityLogById((p) =>
+          pushActivityEntry(p, bid, {
+            at: new Date().toISOString(),
+            byName: user?.name || '—',
+            changes: [
+              {
+                field: 'حجز الموارد',
+                fromLabel: '—',
+                toLabel: `محجوز: ${productName} — كمية ${qty}${range ? ` — ${range}` : ''}`,
+              },
+            ],
+          })
+        );
+      }
+    }
     setProductBookingForm(null);
   };
 
@@ -569,10 +1165,39 @@ export default function AdminDashboard() {
           created = await adminApi.createComment({ body: bodyTrim, task_id: taskIdNum });
         }
         const mapped = mapApiComment(created);
-        setTaskComments((prev) => [
-          ...prev.filter((c) => !(c.taskId === currentTaskIdForComment && c.userId === user.id)),
-          mapped,
-        ]);
+        setTaskComments((prev) => {
+          const keep = prev.filter(
+            (c) =>
+              !(
+                String(c.taskId) === String(currentTaskIdForComment) &&
+                String(c.userId) === String(user?.id) &&
+                c.fromServer === false
+              )
+          );
+          const withoutDupId = keep.filter((c) => String(c.id) !== String(mapped.id));
+          return [...withoutDupId, mapped];
+        });
+        {
+          const tForLog = (tasks || []).find((x) => String(x.id) === String(currentTaskIdForComment));
+          const bidLog = tForLog?.bookingId != null ? String(tForLog.bookingId) : null;
+          const snippet = bodyTrim.replace(/\s+/g, ' ').trim().slice(0, 100);
+          const tail = bodyTrim.length > 100 ? '…' : '';
+          if (bidLog) {
+            setProjectActivityLogById((p) =>
+              pushActivityEntry(p, bidLog, {
+                at: new Date().toISOString(),
+                byName: user?.name || '—',
+                changes: [
+                  {
+                    field: 'تعليق خاص',
+                    fromLabel: '—',
+                    toLabel: files.length ? `${snippet}${tail} (+ مرفقات)` : `${snippet}${tail}`,
+                  },
+                ],
+              })
+            );
+          }
+        }
         setPrivateComment('');
         setPrivateCommentFiles([]);
         if (privateCommentFileRef.current) privateCommentFileRef.current.value = '';
@@ -582,7 +1207,14 @@ export default function AdminDashboard() {
       return;
     }
     setTaskComments((prev) => [
-      ...prev.filter((c) => !(c.taskId === currentTaskIdForComment && c.userId === user.id)),
+      ...prev.filter(
+        (c) =>
+          !(
+            String(c.taskId) === String(currentTaskIdForComment) &&
+            String(c.userId) === String(user?.id) &&
+            c.fromServer === false
+          )
+      ),
       {
         id: String(Date.now()),
         taskId: currentTaskIdForComment,
@@ -594,6 +1226,27 @@ export default function AdminDashboard() {
         fromServer: false,
       },
     ]);
+    {
+      const tForLog = (tasks || []).find((x) => String(x.id) === String(currentTaskIdForComment));
+      const bidLog = tForLog?.bookingId != null ? String(tForLog.bookingId) : null;
+      const snippet = bodyTrim.replace(/\s+/g, ' ').trim().slice(0, 100);
+      const tail = bodyTrim.length > 100 ? '…' : '';
+      if (bidLog) {
+        setProjectActivityLogById((p) =>
+          pushActivityEntry(p, bidLog, {
+            at: new Date().toISOString(),
+            byName: user?.name || '—',
+            changes: [
+              {
+                field: 'تعليق خاص',
+                fromLabel: '—',
+                toLabel: `${snippet}${tail}`,
+              },
+            ],
+          })
+        );
+      }
+    }
     setPrivateComment('');
     setPrivateCommentFiles([]);
     if (privateCommentFileRef.current) privateCommentFileRef.current.value = '';
@@ -628,6 +1281,25 @@ export default function AdminDashboard() {
       }
       const mapped = mapApiComment(raw);
       setTaskComments((prev) => prev.map((c) => (c.id === String(commentId) ? mapped : c)));
+      {
+        const tForLog = (tasks || []).find((x) => String(x.id) === String(currentTaskIdForComment));
+        const bidLog = tForLog?.bookingId != null ? String(tForLog.bookingId) : null;
+        if (bidLog) {
+          setProjectActivityLogById((p) =>
+            pushActivityEntry(p, bidLog, {
+              at: new Date().toISOString(),
+              byName: user?.name || '—',
+              changes: [
+                {
+                  field: 'مرفق تعليق',
+                  fromLabel: '—',
+                  toLabel: 'تم استبدال الملف',
+                },
+              ],
+            })
+          );
+        }
+      }
     } catch (err) {
       alertFromResponse(err, 'فشل استبدال المرفق');
     } finally {
@@ -713,6 +1385,21 @@ export default function AdminDashboard() {
       }
       if (created) {
         setSupportRequests((prev) => prev.map((r) => (r.id === localId ? mapApiSupportRequest(created) : r)));
+      }
+      if (selectedBooking?.id) {
+        setProjectActivityLogById((p) =>
+          pushActivityEntry(p, String(selectedBooking.id), {
+            at: new Date().toISOString(),
+            byName: user?.name || '—',
+            changes: [
+              {
+                field: 'طلب دعم',
+                fromLabel: '—',
+                toLabel: title,
+              },
+            ],
+          })
+        );
       }
       await refreshFromAPI?.();
     } catch (err) {
@@ -865,11 +1552,95 @@ export default function AdminDashboard() {
 
   // Bookings
   const updateBookingStatus = async (id, status) => {
-    setBookings((prev) => prev.map((b) => (b.id === id ? { ...b, status } : b)));
+    const prevBooking = (bookings || []).find((b) => String(b.id) === String(id));
+    let rollbackStatus = null;
+
+    if (prevBooking && prevBooking.status !== status) {
+      const nextOptimistic = { ...prevBooking, status };
+      const optimisticChanges = buildBookingFieldDiffs(
+        prevBooking,
+        nextOptimistic,
+        STATUS_OPTIONS_BOOKING
+      );
+      if (optimisticChanges.length) {
+        const nowIso = new Date().toISOString();
+        setProjectActivityLogById((p) =>
+          pushActivityEntry(p, String(id), {
+            at: nowIso,
+            byName: user?.name || '—',
+            changes: optimisticChanges,
+            optimistic: true,
+          })
+        );
+      }
+    }
+
+    setBookings((prev) => {
+      const list = Array.isArray(prev) ? prev : [];
+      return list.map((b) => {
+        if (String(b.id) !== String(id)) return b;
+        rollbackStatus = b.status;
+        return { ...b, status };
+      });
+    });
     try {
-      await adminApi.updateBooking(id, { status });
+      let res;
+      if (hasPermission('bookings.changeStatus')) {
+        res = await adminApi.updateBooking(id, { status: bookingStatusToApi(status) });
+      } else if (hasPermission('bookings.completeAssigned') && String(status) === 'completed') {
+        res = await employeeApi.completeAssignedBooking(id);
+      } else {
+        const deny = new Error('no_booking_status_permission');
+        deny.code = 'NO_BOOKING_STATUS_PERMISSION';
+        throw deny;
+      }
+      const raw = res && typeof res === 'object' && !Array.isArray(res) ? res.data ?? res : null;
+      const canMap = raw && raw.id != null;
+      setBookings((prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        return list.map((b) => {
+          if (String(b.id) !== String(id)) return b;
+          const merged = canMap ? { ...b, ...mapApiBooking(raw) } : { ...b, status };
+          return { ...merged, status };
+        });
+      });
+      const mapped = canMap ? mapApiBooking(raw) : null;
+      const nextBooking =
+        prevBooking && (mapped ? { ...prevBooking, ...mapped, status } : { ...prevBooking, status });
+      const changes =
+        prevBooking && nextBooking
+          ? buildBookingFieldDiffs(prevBooking, nextBooking, STATUS_OPTIONS_BOOKING)
+          : [];
+      const atIso =
+        (mapped && mapped.updatedAt) ||
+        (typeof raw?.updated_at === 'string' ? raw.updated_at : null) ||
+        new Date().toISOString();
+      const byName = (mapped && mapped.updatedByName) || user?.name || '—';
+      setProjectActivityLogById((p) =>
+        replaceOrMergeOptimisticActivity(p, String(id), { at: atIso, byName, changes })
+      );
+      await syncTasksStatusFromBooking(String(id), status);
+      try {
+        await refreshFromAPI?.();
+      } catch (_) {
+        /* مزامنة قائمة المشاريع مع السيرفر بعد تغيير الحالة */
+      }
     } catch (err) {
-      alertApiError(err, 'فشل تحديث حالة المشروع');
+      if (err?.code === 'NO_BOOKING_STATUS_PERMISSION') {
+        alert('لا تملك صلاحية تغيير حالة المشروع');
+      } else {
+        alertApiError(err, 'فشل تحديث حالة المشروع');
+      }
+      setProjectActivityLogById((p) => removeOptimisticHead(p, String(id)));
+      if (rollbackStatus != null) {
+        setBookings((prev) => {
+          const list = Array.isArray(prev) ? prev : [];
+          return list.map((b) =>
+            String(b.id) === String(id) ? { ...b, status: rollbackStatus } : b
+          );
+        });
+      }
+      await refreshFromAPI?.();
     }
   };
   const addBooking = () => {
@@ -897,14 +1668,58 @@ export default function AdminDashboard() {
       end_date:       bookingForm.dateTo || null,
       time:           bookingForm.time?.trim() || null,
       message:        bookingForm.message?.trim() || null,
-      status:         bookingForm.status || 'pending',
+      status:         bookingStatusToApi(bookingForm.status || 'pending'),
     };
     if (bookingForm.id) {
       // تعديل
-      setBookings((prev) => prev.map((x) => (x.id === bookingForm.id ? { ...bookingForm } : x)));
+      const prevBooking = (bookings || []).find((x) => String(x.id) === String(bookingForm.id));
+      if (prevBooking) {
+        const nextDraft = { ...prevBooking, ...bookingForm, status: bookingForm.status };
+        const draftChanges = buildBookingFieldDiffs(prevBooking, nextDraft, STATUS_OPTIONS_BOOKING);
+        if (draftChanges.length) {
+          setProjectActivityLogById((p) =>
+            pushActivityEntry(p, String(bookingForm.id), {
+              at: new Date().toISOString(),
+              byName: user?.name || '—',
+              changes: draftChanges,
+              optimistic: true,
+            })
+          );
+        }
+      }
+      setBookings((prev) =>
+        prev.map((x) => (String(x.id) === String(bookingForm.id) ? { ...bookingForm } : x))
+      );
       try {
-        await adminApi.updateBooking(bookingForm.id, apiPayload);
+        const res = await adminApi.updateBooking(bookingForm.id, apiPayload);
+        const raw = res && typeof res === 'object' && !Array.isArray(res) ? res.data ?? res : null;
+        if (raw && raw.id != null) {
+          const mapped = mapApiBooking(raw);
+          const nextBooking = {
+            ...bookingForm,
+            ...mapped,
+            status: mapped.status ?? bookingForm.status,
+          };
+          setBookings((prev) =>
+            prev.map((x) =>
+              String(x.id) === String(bookingForm.id) ? nextBooking : x
+            )
+          );
+          if (prevBooking) {
+            const changes = buildBookingFieldDiffs(prevBooking, nextBooking, STATUS_OPTIONS_BOOKING);
+            const atIso = mapped.updatedAt || new Date().toISOString();
+            const byName = mapped.updatedByName || user?.name || '—';
+            setProjectActivityLogById((p) =>
+              replaceOrMergeOptimisticActivity(p, String(bookingForm.id), { at: atIso, byName, changes })
+            );
+          }
+          const finalSt = mapped.status ?? bookingForm.status;
+          if (prevBooking && prevBooking.status !== finalSt) {
+            await syncTasksStatusFromBooking(String(bookingForm.id), finalSt);
+          }
+        }
       } catch (err) {
+        setProjectActivityLogById((p) => removeOptimisticHead(p, String(bookingForm.id)));
         alertApiError(err, 'فشل تحديث المشروع');
         return;
       }
@@ -931,6 +1746,11 @@ export default function AdminDashboard() {
       }
       const newBooking = { ...bookingForm, id: newId, date: `${bookingForm.dateFrom} إلى ${bookingForm.dateTo || bookingForm.dateFrom}` };
       setBookings((prev) => [newBooking, ...prev]);
+    }
+    try {
+      await refreshFromAPI?.();
+    } catch (_) {
+      /* تزامن الجدول مع السيرفر بعد حفظ المشروع */
     }
     setBookingForm(null);
   };
@@ -1488,7 +2308,59 @@ export default function AdminDashboard() {
   };
 
   const deptName = (id) => (departments || []).find((d) => d.id === id)?.name || id;
-  const userName = (id) => (users || []).find((u) => u.id === id)?.name || id;
+  const userName = (id) => (users || []).find((u) => String(u.id) === String(id))?.name || id;
+
+  /**
+   * بحث محلي: رقم الطلب = معرّف الحجز في السيرفر (مطابقة تامة، بدون تشابه جزئي مثل 2 يطابق 12)
+   * أو رقم التسلسل في الجدول (1، 2، 3…) بعد ترتيب المعرفات تصاعدياً
+   * أو نص الخدمة (بحث جزئي في الاسم)
+   */
+  const filteredBookings = useMemo(() => {
+    const raw = projectSearchQuery.trim();
+    if (!raw) return visibleBookings;
+    const q = raw.toLowerCase();
+    const isDigitsOnly = /^\d+$/.test(raw);
+
+    if (isDigitsOnly) {
+      const sortedById = [...visibleBookings].sort((a, b) => Number(a.id) - Number(b.id));
+      const want = Number(raw);
+      return visibleBookings.filter((b) => {
+        if (String(b.id) === String(raw)) return true;
+        if (want >= 1 && sortedById[want - 1] && String(sortedById[want - 1].id) === String(b.id)) return true;
+        return false;
+      });
+    }
+
+    return visibleBookings.filter((b) => (b.subject || '').toLowerCase().includes(q));
+  }, [visibleBookings, projectSearchQuery]);
+
+  /** ترتيب الصفوف حسب معرّف الحجز تصاعدياً؛ عمود id يعرض معرّف المشروع في السيرفر (نفس #في آخر التحديثات) */
+  const displayedBookings = useMemo(
+    () => [...filteredBookings].sort((a, b) => Number(a.id) - Number(b.id)),
+    [filteredBookings]
+  );
+
+  const bookingLastUpdatesById = useMemo(() => {
+    const nameOf = (id) => (users || []).find((u) => String(u.id) === String(id))?.name || id;
+    const m = new Map();
+    for (const b of displayedBookings) {
+      m.set(
+        String(b.id),
+        deriveBookingLastUpdates({
+          booking: b,
+          tasks,
+          resources,
+          productSelections,
+          taskComments,
+          supportRequests,
+          users,
+          userName: nameOf,
+        })
+      );
+    }
+    return m;
+  }, [displayedBookings, tasks, resources, productSelections, taskComments, supportRequests, users]);
+
   const roleName = (id) => {
     const r = (roles || []).find(
       (x) => x.id === id || String(x.id) === String(id) || x.name === id
@@ -1569,18 +2441,133 @@ export default function AdminDashboard() {
             شغّل الباكند ثم <strong>سجّل خروج</strong> و<strong>دخول</strong> من جديد بحساب حقيقي ليُخزَّن التوكن في المتصفح.
           </div>
         )}
+
+        {activeTab === 'notifications' && (
+          <section className={styles.section}>
+            <h3 className={styles.sectionTitle}>الإشعارات</h3>
+            <p className={styles.sectionHint}>
+              {seesAllSystemNotifications
+                ? 'سجل شامل: كل التحديثات في النظام (مشاريع، مهام، تعليقات) مع من نفّذ الفعل والوقت.'
+                : 'إشعاراتك فقط: تعيينات على مهام، تعليقات على مهامك، وتحديثات تخصك.'}
+            </p>
+            {notificationsFeed.error ? (
+              <p className={styles.empty} role="alert">
+                {notificationsFeed.error}
+              </p>
+            ) : notificationsFeed.loading && notificationsFeed.items.length === 0 ? (
+              <p className={styles.empty}>جاري التحميل…</p>
+            ) : notificationsFeed.items.length === 0 ? (
+              <p className={styles.empty}>لا توجد إشعارات بعد. إن كنت نفّذت إجراءات للتو، تأكد من تشغيل الهجرة على السيرفر: <code className={styles.inlineCode}>php artisan migrate</code> (جدول <code className={styles.inlineCode}>system_notifications</code>).</p>
+            ) : (
+              <div className={styles.notificationsList}>
+                {notificationsFeed.items.map((n) => {
+                  const typeLabel = NOTIFICATION_TYPE_LABELS[n.type] || n.type || 'حدث';
+                  let abs = '';
+                  try {
+                    if (n.created_at) {
+                      abs = new Date(n.created_at).toLocaleString('ar-SA', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      });
+                    }
+                  } catch (_) {
+                    abs = '';
+                  }
+                  const rel = n.created_at ? formatRelativeTimeAr(n.created_at) : '';
+                  return (
+                    <article key={n.id} className={styles.notificationCard}>
+                      <div className={styles.notificationCardTop}>
+                        <span className={styles.notificationTypeBadge}>{typeLabel}</span>
+                        {n.is_audit && seesAllSystemNotifications && (
+                          <span className={styles.notificationAuditBadge}>سجل نظام</span>
+                        )}
+                      </div>
+                      <h4 className={styles.notificationTitle}>{n.title}</h4>
+                      {n.body ? <p className={styles.notificationBody}>{n.body}</p> : null}
+                      <dl className={styles.notificationMeta}>
+                        <div>
+                          <dt>من</dt>
+                          <dd>{n.actor_name || '—'}</dd>
+                        </div>
+                        {seesAllSystemNotifications && n.recipient_id && (
+                          <div>
+                            <dt>المستلم</dt>
+                            <dd>{n.recipient_name || `#${n.recipient_id}`}</dd>
+                          </div>
+                        )}
+                        <div>
+                          <dt>الوقت</dt>
+                          <dd>
+                            {abs}
+                            {rel ? <span className={styles.notificationRel}> ({rel})</span> : null}
+                          </dd>
+                        </div>
+                      </dl>
+                      {n.meta && Object.keys(n.meta).length > 0 && seesAllSystemNotifications && (
+                        <details className={styles.notificationDetails}>
+                          <summary>تفاصيل مرتبطة (معرّفات في النظام)</summary>
+                          <dl className={styles.notificationMetaExtra}>
+                            {Object.entries(n.meta)
+                              .filter(([, v]) => v !== null && v !== undefined && v !== '')
+                              .map(([key, value]) => (
+                                <div key={key}>
+                                  <dt>{NOTIFICATION_META_LABELS[key] || key}</dt>
+                                  <dd>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd>
+                                </div>
+                              ))}
+                          </dl>
+                        </details>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+            {notificationsFeed.items.length > 0 && notificationsFeed.page < notificationsFeed.lastPage && (
+              <div style={{ marginTop: '1rem' }}>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  disabled={notificationsFeed.loading}
+                  onClick={() => loadNotificationsPage(notificationsFeed.page + 1)}
+                >
+                  {notificationsFeed.loading ? 'جاري التحميل…' : 'تحميل المزيد'}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* --- المشاريع (قائمة الحجوزات) --- */}
         {activeTab === 'projects' && (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>
               {hasPermission('bookings.view') ? 'مشاريع' : 'باقي المشاريع'}
             </h3>
+            {!bookingForm && (
+              <div className={styles.projectSearchRow}>
+                <label className={styles.projectSearchLabel}>
+                  <span>بحث في المشاريع</span>
+                  <input
+                    type="search"
+                    className={styles.projectSearchInput}
+                    value={projectSearchQuery}
+                    onChange={(e) => setProjectSearchQuery(e.target.value)}
+                    placeholder="رقم المشروع أو الخدمة"
+                  />
+                </label>
+              </div>
+            )}
             {!bookingForm && hasPermission('bookings.add') && (
               <button type="button" className={styles.addBtn} onClick={addBooking}>+ إضافة مشروع جديد</button>
             )}
             {bookingForm ? (
               <div className={styles.formCard}>
-                <h4>{bookingForm.id ? 'تعديل المشروع' : 'إضافة مشروع جديد'}</h4>
+                <h4>
+                  {bookingForm.id
+                    ? `تعديل المشروع — id: ${bookingForm.id} — ${bookingForm.name || ''}`
+                    : 'إضافة مشروع جديد'}
+                </h4>
                 <label className={styles.field}>
                   <span>الاسم</span>
                   <input type="text" value={bookingForm.name} onChange={(e) => setBookingForm((f) => ({ ...f, name: e.target.value }))} placeholder="الاسم" />
@@ -1802,6 +2789,7 @@ export default function AdminDashboard() {
                             onClick={() => {
                               const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
                               const q = (taskEmployeeSearch || '').trim().toLowerCase();
+                              const excludeId = taskForm.id && /^\d+$/.test(String(taskForm.id)) ? taskForm.id : null;
                               const visible = (users || [])
                                 .filter((u) => {
                                   const hasDept = u.departmentId != null && String(u.departmentId).trim() !== '';
@@ -1816,11 +2804,32 @@ export default function AdminDashboard() {
                                     (u.email && String(u.email).toLowerCase().includes(q))
                                   );
                                 })
+                                .filter((u) => {
+                                  const sid = String(u.id);
+                                  const sim = {
+                                    ...taskForm,
+                                    assignedEmployeeIds: [...(taskForm.assignedEmployeeIds || []), sid],
+                                    employeeSchedules: {
+                                      ...(taskForm.employeeSchedules || {}),
+                                      [sid]: defaultEmployeeScheduleRow(taskForm),
+                                    },
+                                  };
+                                  return isEmployeeAvailableForWindow(
+                                    sid,
+                                    proposedForEmployeeFromTaskForm(sim, sid),
+                                    tasks,
+                                    excludeId
+                                  ).ok;
+                                })
                                 .map((u) => String(u.id));
                               setTaskForm((f) => {
                                 const prev = Array.isArray(f.assignedEmployeeIds) ? f.assignedEmployeeIds : [];
                                 const next = Array.from(new Set([...prev, ...visible]));
-                                return { ...f, assignedEmployeeIds: next, assignedEmployeeId: next[0] || null };
+                                const sched = { ...(f.employeeSchedules || {}) };
+                                visible.forEach((vid) => {
+                                  if (!sched[vid]) sched[vid] = defaultEmployeeScheduleRow(f);
+                                });
+                                return { ...f, assignedEmployeeIds: next, assignedEmployeeId: next[0] || null, employeeSchedules: sched };
                               });
                             }}
                           >
@@ -1830,7 +2839,14 @@ export default function AdminDashboard() {
                             type="button"
                             className={styles.secondaryBtn}
                             style={{ padding: '0.2rem 0.55rem', borderRadius: '999px', fontSize: '0.8rem' }}
-                            onClick={() => setTaskForm((f) => ({ ...f, assignedEmployeeIds: [], assignedEmployeeId: null }))}
+                            onClick={() =>
+                              setTaskForm((f) => ({
+                                ...f,
+                                assignedEmployeeIds: [],
+                                assignedEmployeeId: null,
+                                employeeSchedules: {},
+                              }))
+                            }
                           >
                             مسح التحديد
                           </button>
@@ -1850,6 +2866,28 @@ export default function AdminDashboard() {
                             boxSizing: 'border-box',
                           }}
                         />
+                        {(taskEmployeeConflictInfo.selectedConflicts.length > 0 || taskEmployeeClickHint) && (
+                          <div role="alert" className={styles.taskEmployeeAlert} style={{ marginBottom: '0.5rem' }}>
+                            {taskEmployeeConflictInfo.selectedConflicts.length > 0 && (
+                              <div>
+                                <strong>تنبيه:</strong> موظفون محددون غير متاحين في الفترة الحالية — عدّل التاريخ أو الوقت، أو أزل التعيين:
+                                <ul style={{ margin: '0.35rem 0 0 1rem', padding: 0 }}>
+                                  {taskEmployeeConflictInfo.selectedConflicts.map((c) => (
+                                    <li key={c.id}>
+                                      <span style={{ fontWeight: 600 }}>{c.name}</span>
+                                      {c.message ? ` — ${c.message}` : ''}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                            {taskEmployeeClickHint && (
+                              <p style={{ margin: taskEmployeeConflictInfo.selectedConflicts.length ? '0.5rem 0 0' : 0 }}>
+                                {taskEmployeeClickHint}
+                              </p>
+                            )}
+                          </div>
+                        )}
                         <div
                           style={{
                             maxHeight: 220,
@@ -1879,9 +2917,18 @@ export default function AdminDashboard() {
                               const isSelected = Array.isArray(taskForm.assignedEmployeeIds) && taskForm.assignedEmployeeIds.includes(String(u.id));
                               const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
                               const inDept = deptSelected && taskForm.departmentIds.includes(String(u.departmentId || ''));
+                              const avail = isEmployeeAvailableForWindow(
+                                String(u.id),
+                                proposedForEmployeeFromTaskForm(taskForm, u.id),
+                                tasks,
+                                taskForm.id && /^\d+$/.test(String(taskForm.id)) ? taskForm.id : null
+                              );
+                              const blockSelect = !avail.ok && !isSelected;
+                              const selectedButConflict = isSelected && !avail.ok;
                               return (
                                 <label
                                   key={u.id}
+                                  className={`${blockSelect ? styles.taskEmployeeRowBlocked : ''} ${selectedButConflict ? styles.taskEmployeeRowConflict : ''}`}
                                   style={{
                                     display: 'flex',
                                     alignItems: 'center',
@@ -1890,12 +2937,21 @@ export default function AdminDashboard() {
                                     opacity: !deptSelected || inDept ? 1 : 0.55,
                                     borderRadius: 6,
                                     border: '1px solid var(--border-light, #e2e8f0)',
-                                    cursor: 'pointer',
+                                    cursor: blockSelect ? 'not-allowed' : 'pointer',
                                     minWidth: 0,
+                                  }}
+                                  onClick={(e) => {
+                                    if (blockSelect) {
+                                      e.preventDefault();
+                                      setTaskEmployeeClickHint(
+                                        avail.message || 'هذا الموظف غير متاح في الفترة المحددة (تعارض مع مهمة أخرى).'
+                                      );
+                                    }
                                   }}
                                 >
                                   <input
                                     type="checkbox"
+                                    disabled={blockSelect}
                                     checked={isSelected}
                                     onChange={(e) => {
                                       const checked = e.target.checked;
@@ -1903,13 +2959,32 @@ export default function AdminDashboard() {
                                         const prev = Array.isArray(f.assignedEmployeeIds) ? f.assignedEmployeeIds : [];
                                         const id = String(u.id);
                                         const next = checked ? Array.from(new Set([...prev, id])) : prev.filter((x) => x !== id);
-                                        return { ...f, assignedEmployeeIds: next, assignedEmployeeId: next[0] || null };
+                                        const sched = { ...(f.employeeSchedules || {}) };
+                                        if (checked) {
+                                          if (!sched[id]) sched[id] = defaultEmployeeScheduleRow(f);
+                                        } else {
+                                          delete sched[id];
+                                        }
+                                        return {
+                                          ...f,
+                                          assignedEmployeeIds: next,
+                                          assignedEmployeeId: next[0] || null,
+                                          employeeSchedules: sched,
+                                        };
                                       });
                                     }}
                                   />
-                                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={u.name || u.email}>
+                                  <span
+                                    style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                    title={avail.message || u.name || u.email}
+                                  >
                                     {u.name || u.email || `#${u.id}`}
                                   </span>
+                                  {!avail.ok && (
+                                    <span style={{ fontSize: '0.65rem', color: '#b91c1c', flexShrink: 0 }} title={avail.message || ''}>
+                                      غير متاح
+                                    </span>
+                                  )}
                                   <span style={{ fontSize: '0.7rem', color: 'var(--text-light, #64748b)', flexShrink: 0 }}>
                                     ({roleName(u.role) || '—'})
                                   </span>
@@ -1921,6 +2996,134 @@ export default function AdminDashboard() {
                     )}
                   </div>
                 </label>
+                {Array.isArray(taskForm.assignedEmployeeIds) && taskForm.assignedEmployeeIds.length > 0 && (
+                  <div className={styles.taskPerEmployeeScheduleWrap}>
+                    <span className={styles.taskPerEmployeeScheduleTitle}>التواريخ والأوقات لكل موظف</span>
+                    <div className={styles.tableWrap} style={{ overflowX: 'auto' }}>
+                      <table className={styles.table}>
+                        <thead>
+                          <tr>
+                            <th>الموظف</th>
+                            <th>من تاريخ</th>
+                            <th>إلى تاريخ</th>
+                            <th>من وقت</th>
+                            <th>إلى وقت</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {taskForm.assignedEmployeeIds.map((eid) => {
+                            const u = (users || []).find((x) => String(x.id) === String(eid));
+                            const row =
+                              taskForm.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(taskForm);
+                            const canEditDates = taskForm.bookingId == null || hasPermission('bookings.editTaskDate');
+                            return (
+                              <tr key={String(eid)}>
+                                <td>{u?.name || u?.email || eid}</td>
+                                <td>
+                                  {canEditDates ? (
+                                    <DateTimeClickWrap className={styles.dateTimeWrap}>
+                                      <input
+                                        type="date"
+                                        value={toDateOnly(row.startDate) || ''}
+                                        onChange={(e) =>
+                                          setTaskForm((f) => ({
+                                            ...f,
+                                            employeeSchedules: {
+                                              ...(f.employeeSchedules || {}),
+                                              [String(eid)]: {
+                                                ...(f.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(f)),
+                                                startDate: e.target.value,
+                                              },
+                                            },
+                                          }))
+                                        }
+                                      />
+                                    </DateTimeClickWrap>
+                                  ) : (
+                                    <span>{row.startDate || '–'}</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {canEditDates ? (
+                                    <DateTimeClickWrap className={styles.dateTimeWrap}>
+                                      <input
+                                        type="date"
+                                        value={toDateOnly(row.endDate) || ''}
+                                        min={toDateOnly(row.startDate) || undefined}
+                                        onChange={(e) =>
+                                          setTaskForm((f) => ({
+                                            ...f,
+                                            employeeSchedules: {
+                                              ...(f.employeeSchedules || {}),
+                                              [String(eid)]: {
+                                                ...(f.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(f)),
+                                                endDate: e.target.value,
+                                              },
+                                            },
+                                          }))
+                                        }
+                                      />
+                                    </DateTimeClickWrap>
+                                  ) : (
+                                    <span>{row.endDate || '–'}</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {canEditDates ? (
+                                    <DateTimeClickWrap className={styles.dateTimeWrap}>
+                                      <input
+                                        type="time"
+                                        value={row.time || ''}
+                                        onChange={(e) =>
+                                          setTaskForm((f) => ({
+                                            ...f,
+                                            employeeSchedules: {
+                                              ...(f.employeeSchedules || {}),
+                                              [String(eid)]: {
+                                                ...(f.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(f)),
+                                                time: e.target.value,
+                                              },
+                                            },
+                                          }))
+                                        }
+                                      />
+                                    </DateTimeClickWrap>
+                                  ) : (
+                                    <span>{row.time || '–'}</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {canEditDates ? (
+                                    <DateTimeClickWrap className={styles.dateTimeWrap}>
+                                      <input
+                                        type="time"
+                                        value={row.timeEnd || ''}
+                                        onChange={(e) =>
+                                          setTaskForm((f) => ({
+                                            ...f,
+                                            employeeSchedules: {
+                                              ...(f.employeeSchedules || {}),
+                                              [String(eid)]: {
+                                                ...(f.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(f)),
+                                                timeEnd: e.target.value,
+                                              },
+                                            },
+                                          }))
+                                        }
+                                      />
+                                    </DateTimeClickWrap>
+                                  ) : (
+                                    <span>{row.timeEnd || '–'}</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
                 <label className={styles.field}>
                   <span>الوصف</span>
                   <textarea
@@ -1931,6 +3134,8 @@ export default function AdminDashboard() {
                   />
                 </label>
                 <div className={styles.formRow}>
+                  {(!Array.isArray(taskForm.assignedEmployeeIds) || taskForm.assignedEmployeeIds.length === 0) && (
+                    <>
                   <label className={styles.field}>
                     <span>تاريخ البداية</span>
                     {taskForm.bookingId != null && !hasPermission('bookings.editTaskDate') ? (
@@ -1960,7 +3165,7 @@ export default function AdminDashboard() {
                     )}
                   </label>
                   <label className={styles.field}>
-                    <span>الوقت</span>
+                    <span>وقت البداية</span>
                     {taskForm.bookingId != null && !hasPermission('bookings.editTaskDate') ? (
                       <input type="text" value={taskForm.time || '–'} readOnly className={styles.inputReadOnly} />
                     ) : (
@@ -1973,6 +3178,22 @@ export default function AdminDashboard() {
                       </DateTimeClickWrap>
                     )}
                   </label>
+                  <label className={styles.field}>
+                    <span>وقت النهاية</span>
+                    {taskForm.bookingId != null && !hasPermission('bookings.editTaskDate') ? (
+                      <input type="text" value={taskForm.timeEnd || '–'} readOnly className={styles.inputReadOnly} />
+                    ) : (
+                      <DateTimeClickWrap className={styles.dateTimeWrap}>
+                        <input
+                          type="time"
+                          value={taskForm.timeEnd || ''}
+                          onChange={(e) => setTaskForm((f) => ({ ...f, timeEnd: e.target.value }))}
+                        />
+                      </DateTimeClickWrap>
+                    )}
+                  </label>
+                    </>
+                  )}
                   <label className={styles.field}>
                     <span>الحالة</span>
                     {hasPermission('tasks.changeStatus') ? (
@@ -1996,7 +3217,19 @@ export default function AdminDashboard() {
                   </label>
                 </div>
                 <div className={styles.formActions}>
-                  <button type="button" className={styles.submitBtn} onClick={saveTask}>حفظ</button>
+                  <button
+                    type="button"
+                    className={styles.submitBtn}
+                    onClick={saveTask}
+                    disabled={!taskForm?.name?.trim() || taskEmployeeConflictInfo.selectedConflicts.length > 0}
+                    title={
+                      taskEmployeeConflictInfo.selectedConflicts.length > 0
+                        ? 'أزل الموظفين غير المتاحين أو عدّل الفترة قبل الحفظ'
+                        : undefined
+                    }
+                  >
+                    حفظ
+                  </button>
                   <button type="button" className={styles.secondaryBtn} onClick={cancelTaskForm}>إلغاء</button>
                 </div>
               </div>
@@ -2006,17 +3239,19 @@ export default function AdminDashboard() {
                   <table className={styles.table}>
                     <thead>
                       <tr>
+                        <th>id</th>
                         <th>الاسم</th>
                         <th>رقم الجوال / البريد</th>
                         <th>التاريخ</th>
                         <th>الوقت</th>
                         <th>الخدمة</th>
-                        <th>الحالة</th>
+                        <th className={styles.tableStatusCol}>الحالة</th>
+                        <th>آخر التحديثات</th>
                         {(hasPermission('bookings.edit') || hasPermission('bookings.delete')) && <th>إجراءات</th>}
                       </tr>
                     </thead>
                     <tbody>
-                      {visibleBookings.map((b) => (
+                      {displayedBookings.map((b, index) => (
                         <tr
                           key={b.id}
                           className={selectedBookingId == b.id ? styles.taskRowSelected : styles.taskRow}
@@ -2025,19 +3260,23 @@ export default function AdminDashboard() {
                           tabIndex={0}
                           onKeyDown={(e) => e.key === 'Enter' && setSelectedBookingId(selectedBookingId == b.id ? null : b.id)}
                         >
+                          <td title={`تسلسل القائمة: ${index + 1}`}>{b.id}</td>
                           <td>{b.name}</td>
                           <td>{b.mobile || b.email || '–'}</td>
                           <td>{b.date}</td>
                           <td>{b.time || '–'}</td>
                           <td>{b.subject}</td>
-                          <td>
-                            {hasPermission('bookings.changeStatus') ? (
-                              <select className={styles.select} value={b.status} onClick={(ev) => ev.stopPropagation()} onChange={(e) => updateBookingStatus(b.id, e.target.value)}>
-                                {STATUS_OPTIONS_BOOKING.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                              </select>
-                            ) : (
-                              STATUS_OPTIONS_BOOKING.find((o) => o.value === b.status)?.label || b.status
-                            )}
+                          <td className={styles.tableStatusCol} onClick={(e) => e.stopPropagation()}>
+                            <span className={bookingStatusBadgeClass(b.status, styles)} title="تُحدَّث الحالة من تفاصيل المشروع أو من جدول المهام عبر تعديل المهمة">
+                              {getBookingStatusLabel(b.status, STATUS_OPTIONS_BOOKING)}
+                            </span>
+                          </td>
+                          <td
+                            onClick={(e) => e.stopPropagation()}
+                            className={styles.bookingLastUpdatesCell}
+                            title={bookingLastUpdatesById.get(String(b.id)) || ''}
+                          >
+                            {bookingLastUpdatesById.get(String(b.id)) ?? '—'}
                           </td>
                           {(hasPermission('bookings.edit') || hasPermission('bookings.delete')) && (
                             <td onClick={(e) => e.stopPropagation()}>
@@ -2050,19 +3289,76 @@ export default function AdminDashboard() {
                     </tbody>
                   </table>
                 </div>
-                {visibleBookings.length === 0 && <p className={styles.empty}>{seesOnlyAssignedBookings ? 'لا توجد حجوزات معينة لك.' : 'لا توجد حجوزات.'}</p>}
+                {filteredBookings.length === 0 && (
+                  <p className={styles.empty}>
+                    {visibleBookings.length === 0
+                      ? (seesOnlyAssignedBookings ? 'لا توجد حجوزات معينة لك.' : 'لا توجد حجوزات.')
+                      : 'لا توجد نتائج تطابق البحث.'}
+                  </p>
+                )}
 
                 {/* عند النقر على المشروع: تفاصيل المشروع ثم جدول إدارة المهام ثم جدول المنتجات وحجز الموارد */}
                 {selectedBooking && (
                   <div className={styles.taskDetailPanel}>
-                    <h4 className={styles.detailPanelMainTitle}>تفاصيل المشروع</h4>
+                    <h4 className={styles.detailPanelMainTitle}>{selectedBooking.name}</h4>
                     <div className={styles.bookingInfoGrid}>
+                      <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>id</span><span>{selectedBooking.id}</span></div>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الاسم</span><span>{selectedBooking.name}</span></div>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>رقم الجوال</span><span>{selectedBooking.mobile || selectedBooking.email || '–'}</span></div>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>التاريخ</span><span>{selectedBooking.date}</span></div>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الوقت</span><span>{selectedBooking.time || '–'}</span></div>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الخدمة</span><span>{selectedBooking.subject}</span></div>
-                      <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الحالة</span><span>{STATUS_OPTIONS_BOOKING.find((o) => o.value === selectedBooking.status)?.label || selectedBooking.status}</span></div>
+                      <div className={styles.bookingInfoItem}>
+                        <span className={styles.bookingInfoLabel}>الحالة</span>
+                        <span className={styles.bookingStatusDetailRow}>
+                          {hasPermission('bookings.changeStatus') ? (
+                            <select
+                              className={styles.select}
+                              value={STATUS_OPTIONS_BOOKING.some((o) => o.value === selectedBooking.status) ? selectedBooking.status : 'pending'}
+                              onChange={(e) => updateBookingStatus(selectedBooking.id, e.target.value)}
+                              aria-label="تغيير حالة المشروع"
+                            >
+                              {STATUS_OPTIONS_BOOKING.map((o) => (
+                                <option key={o.value} value={o.value}>{o.label}</option>
+                              ))}
+                              {!STATUS_OPTIONS_BOOKING.some((o) => o.value === selectedBooking.status) && selectedBooking.status ? (
+                                <option value={selectedBooking.status}>{selectedBooking.status}</option>
+                              ) : null}
+                            </select>
+                          ) : (
+                            <>
+                              <span className={bookingStatusBadgeClass(selectedBooking.status, styles)}>{getBookingStatusLabel(selectedBooking.status, STATUS_OPTIONS_BOOKING)}</span>
+                              {canEmployeeCompleteBooking && selectedBooking.status !== 'completed' && (
+                                <button
+                                  type="button"
+                                  className={`${styles.secondaryBtn} ${styles.bookingCompleteBtn}`}
+                                  onClick={() => updateBookingStatus(selectedBooking.id, 'completed')}
+                                >
+                                  إغلاق المشروع (مكتمل)
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </span>
+                      </div>
+                      {!showProjectCommentsLogPanel && (
+                        <div className={styles.bookingInfoItemFull}>
+                          <span className={styles.bookingInfoLabel}>آخر التحديثات</span>
+                          <span className={styles.bookingLastUpdatesDetail}>
+                            {bookingLastUpdatesById.get(String(selectedBooking.id)) ??
+                              deriveBookingLastUpdates({
+                                booking: selectedBooking,
+                                tasks,
+                                resources,
+                                productSelections,
+                                taskComments,
+                                supportRequests,
+                                users,
+                                userName: (id) => (users || []).find((u) => String(u.id) === String(id))?.name || id,
+                              })}
+                          </span>
+                        </div>
+                      )}
                     </div>
                     {(hasPermission('bookings.edit') || hasPermission('bookings.delete')) && (
                       <div className={styles.formActions} style={{ marginTop: '0.75rem', marginBottom: '1.5rem' }}>
@@ -2086,7 +3382,6 @@ export default function AdminDashboard() {
                                 <th>تاريخ البدء</th>
                                 <th>تاريخ الانتهاء</th>
                                 <th>الوقت</th>
-                                <th>الحالة</th>
                                 {(hasPermission('tasks.edit') || hasPermission('tasks.delete')) && <th>إجراءات</th>}
                               </tr>
                             </thead>
@@ -2099,17 +3394,6 @@ export default function AdminDashboard() {
                                 <td>{linkedTask.startDate || '–'}</td>
                                 <td>{linkedTask.endDate || '–'}</td>
                                 <td>{linkedTask.time || '–'}</td>
-                                <td>
-                                  {hasPermission('tasks.changeStatus') ? (
-                                    <select className={styles.select} value={linkedTask.status} onChange={(e) => updateTaskStatus(linkedTask.id, e.target.value)}>
-                                      {Object.entries(TASK_STATUS_LABELS).map(([val, label]) => (
-                                        <option key={val} value={val}>{label}</option>
-                                      ))}
-                                    </select>
-                                  ) : (
-                                    TASK_STATUS_LABELS[linkedTask.status]
-                                  )}
-                                </td>
                                 {(hasPermission('tasks.edit') || hasPermission('tasks.delete')) && (
                                   <td>
                                     {hasPermission('tasks.edit') && <button type="button" className={styles.secondaryBtn} onClick={() => editTask(linkedTask)}>تعديل</button>}
@@ -2288,134 +3572,241 @@ export default function AdminDashboard() {
                         </>
                         )}
 
-                        {(taskDetailComments.length > 0 || canUsePrivateCommentBox || hasPermission('tasks.edit')) && (
+                        {showProjectCommentsLogPanel && (
                         <>
-                        <h6 className={styles.subSectionTitle}>صندوق ملاحظات خاص</h6>
+                        <h6 className={styles.subSectionTitle}>التعليقات وسجل المشروع</h6>
                         {canReplaceCommentAttachments && (
                           <p className={styles.sectionHint} style={{ marginTop: '-0.35rem', marginBottom: '0.75rem' }}>
                             من لديه صلاحية الاستبدال يمكنه تحميل المرفق، تعديله خارج النظام، ثم الضغط «استبدال الملف» لرفع النسخة الجديدة في نفس الموضع (للمصمم/بقية الفريق).
                           </p>
                         )}
-                        <div className={styles.commentBox}>
-                          <input
-                            ref={replaceAttachmentFileRef}
-                            type="file"
-                            className={styles.hiddenFileInput}
-                            aria-label="اختيار ملف لاستبدال مرفق موجود"
-                            onChange={onReplaceAttachmentFileChange}
-                          />
-                          {taskDetailComments.length > 0 ? (
-                            <div className={styles.commentFeed}>
-                              {taskDetailComments.map((c) => (
-                                <div key={c.id} className={styles.commentCard}>
-                                  <div className={styles.commentHeader}>
-                                    <span className={styles.commentAuthor}>{userName(c.userId)}</span>
-                                    <span className={styles.commentTime}>{new Date(c.createdAt).toLocaleString('ar-SA')}</span>
-                                  </div>
-                                  {c.comment && <p className={styles.commentText}>{c.comment}</p>}
-                                  {c.attachments?.length > 0 && (
-                                    <div className={styles.commentAttachList}>
-                                      {c.attachments.map((att, i) => {
-                                        const href = att.url || att.data;
-                                        const mime = att.type || '';
-                                        const isImg = mime.startsWith('image/') && href;
-                                        return (
-                                          <div key={`${c.id}-att-${i}`} className={styles.commentAttachRow}>
-                                            {isImg ? (
-                                              <a href={href} target="_blank" rel="noreferrer" className={styles.commentImgWrap} title={att.name}>
-                                                <img src={href} alt={att.name} className={styles.commentImgThumb} />
-                                              </a>
-                                            ) : (
-                                              <span className={styles.commentFileName}>📎 {att.name}</span>
-                                            )}
-                                            <div className={styles.commentAttachRowActions}>
-                                              {href ? (
-                                                <a href={href} download={att.name} className={styles.commentAttachActionBtn}>
-                                                  تحميل
-                                                </a>
-                                              ) : null}
-                                              {canReplaceCommentAttachments && /^\d+$/.test(String(c.id)) ? (
+                        <div className={styles.projectCommentsLayout}>
+                          <div className={styles.projectCommentsCol}>
+                            <div className={styles.commentBox}>
+                              <input
+                                ref={replaceAttachmentFileRef}
+                                type="file"
+                                className={styles.hiddenFileInput}
+                                aria-label="اختيار ملف لاستبدال مرفق موجود"
+                                onChange={onReplaceAttachmentFileChange}
+                              />
+                              <div className={styles.commentFeedHeader}>التعليقات والمرفقات</div>
+                              {taskDetailComments.length > 0 ? (
+                                <div className={styles.commentFeed}>
+                                  {[...taskDetailComments]
+                                    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+                                    .map((c) => (
+                                    <div key={c.id} className={styles.commentCard}>
+                                      <div className={styles.commentHeader}>
+                                        <span className={styles.commentAuthor}>{userName(c.userId)}</span>
+                                        <span className={styles.commentTime}>
+                                          {formatRelativeTimeAr(c.createdAt)}
+                                        </span>
+                                      </div>
+                                      {c.comment && <p className={styles.commentText}>{c.comment}</p>}
+                                      {c.attachments?.length > 0 && (
+                                        <div className={styles.commentAttachList}>
+                                          {c.attachments.map((att, i) => {
+                                            const href = att.url || att.data;
+                                            const mime = att.type || '';
+                                            const isImg = mime.startsWith('image/') && href;
+                                            return (
+                                              <div key={`${c.id}-att-${i}`} className={styles.commentAttachRow}>
+                                                {isImg ? (
+                                                  <a href={href} target="_blank" rel="noreferrer" className={styles.commentImgWrap} title={att.name}>
+                                                    <img src={href} alt={att.name} className={styles.commentImgThumb} />
+                                                  </a>
+                                                ) : (
+                                                  <span className={styles.commentFileName}>📎 {att.name}</span>
+                                                )}
+                                                <div className={styles.commentAttachRowActions}>
+                                                  {href ? (
+                                                    <a href={href} download={att.name} className={styles.commentAttachActionBtn}>
+                                                      تحميل
+                                                    </a>
+                                                  ) : null}
+                                                  {canReplaceCommentAttachments && /^\d+$/.test(String(c.id)) ? (
+                                                    <button
+                                                      type="button"
+                                                      className={styles.commentAttachActionBtn}
+                                                      disabled={replaceAttachmentLoadingKey === `${c.id}-${i}`}
+                                                      onClick={() => openReplaceAttachmentPicker(c.id, i)}
+                                                    >
+                                                      {replaceAttachmentLoadingKey === `${c.id}-${i}` ? 'جاري الاستبدال…' : 'استبدال الملف'}
+                                                    </button>
+                                                  ) : null}
+                                                </div>
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className={styles.commentEmpty}>لا توجد تعليقات بعد — اكتب أدناه.</p>
+                              )}
+                              {canUsePrivateCommentBox && (
+                                <div className={styles.commentInputWrap}>
+                                  <textarea
+                                    className={styles.commentInput}
+                                    value={privateComment}
+                                    onChange={(e) => setPrivateComment(e.target.value)}
+                                    placeholder="أضف تعليقاً…"
+                                    rows={3}
+                                  />
+                                  {canAttachFilesToPrivateComment && (
+                                    <>
+                                      <input
+                                        ref={privateCommentFileRef}
+                                        type="file"
+                                        multiple
+                                        className={styles.hiddenFileInput}
+                                        aria-label="إرفاق ملفات للملاحظة"
+                                        onChange={(e) => setPrivateCommentFiles(Array.from(e.target.files || []))}
+                                      />
+                                      <div className={styles.commentFileRow}>
+                                        <button
+                                          type="button"
+                                          className={`${styles.secondaryBtn} ${styles.privateCommentAttachBtn}`}
+                                          onClick={() => privateCommentFileRef.current?.click()}
+                                        >
+                                          إرفاق ملفات
+                                        </button>
+                                        {privateCommentFiles.length > 0 && (
+                                          <ul className={styles.commentFileList}>
+                                            {privateCommentFiles.map((f, i) => (
+                                              <li key={`${f.name}-${i}`}>
+                                                {f.name}
                                                 <button
                                                   type="button"
-                                                  className={styles.commentAttachActionBtn}
-                                                  disabled={replaceAttachmentLoadingKey === `${c.id}-${i}`}
-                                                  onClick={() => openReplaceAttachmentPicker(c.id, i)}
+                                                  className={styles.commentFileRemove}
+                                                  onClick={() =>
+                                                    setPrivateCommentFiles((prev) => prev.filter((_, j) => j !== i))
+                                                  }
                                                 >
-                                                  {replaceAttachmentLoadingKey === `${c.id}-${i}` ? 'جاري الاستبدال…' : 'استبدال الملف'}
+                                                  إزالة
                                                 </button>
-                                              ) : null}
-                                            </div>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        )}
+                                      </div>
+                                    </>
                                   )}
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className={styles.commentEmpty}>لا توجد ملاحظات بعد.</p>
-                          )}
-                          {canUsePrivateCommentBox && (
-                            <div className={styles.commentInputWrap}>
-                              <textarea
-                                className={styles.commentInput}
-                                value={privateComment}
-                                onChange={(e) => setPrivateComment(e.target.value)}
-                                placeholder="اكتب ملاحظاتك الخاصة هنا..."
-                                rows={3}
-                              />
-                              {canAttachFilesToPrivateComment && (
-                                <>
-                                  <input
-                                    ref={privateCommentFileRef}
-                                    type="file"
-                                    multiple
-                                    className={styles.hiddenFileInput}
-                                    aria-label="إرفاق ملفات للملاحظة"
-                                    onChange={(e) => setPrivateCommentFiles(Array.from(e.target.files || []))}
-                                  />
-                                  <div className={styles.commentFileRow}>
+                                  <div className={styles.commentActions}>
                                     <button
                                       type="button"
-                                      className={`${styles.secondaryBtn} ${styles.privateCommentAttachBtn}`}
-                                      onClick={() => privateCommentFileRef.current?.click()}
+                                      className={styles.submitBtn}
+                                      disabled={!privateComment.trim() && privateCommentFiles.length === 0}
+                                      onClick={savePrivateComment}
                                     >
-                                      إرفاق ملفات
+                                      إرسال
                                     </button>
-                                    {privateCommentFiles.length > 0 && (
-                                      <ul className={styles.commentFileList}>
-                                        {privateCommentFiles.map((f, i) => (
-                                          <li key={`${f.name}-${i}`}>
-                                            {f.name}
-                                            <button
-                                              type="button"
-                                              className={styles.commentFileRemove}
-                                              onClick={() =>
-                                                setPrivateCommentFiles((prev) => prev.filter((_, j) => j !== i))
-                                              }
-                                            >
-                                              إزالة
-                                            </button>
-                                          </li>
-                                        ))}
-                                      </ul>
-                                    )}
                                   </div>
-                                </>
+                                </div>
                               )}
-                              <div className={styles.commentActions}>
-                                <button
-                                  type="button"
-                                  className={styles.submitBtn}
-                                  disabled={!privateComment.trim() && privateCommentFiles.length === 0}
-                                  onClick={savePrivateComment}
-                                >
-                                  حفظ
-                                </button>
-                              </div>
                             </div>
-                          )}
+                          </div>
+                          <aside className={styles.projectUpdateAside} aria-label="آخر تحديث للمشروع">
+                            <div className={styles.projectUpdateAsideHeader}>آخر تحديث للمشروع</div>
+                            {(() => {
+                              const sb = selectedBooking;
+                              if (!sb) return null;
+                              const entries = projectActivityLogById[String(sb.id)] || [];
+
+                              const renderEntryCard = (entry, idx) => {
+                                const rows =
+                                  Array.isArray(entry.changes) && entry.changes.length > 0
+                                    ? entry.changes
+                                    : entry.field
+                                      ? [
+                                          {
+                                            field: entry.field,
+                                            fromLabel: entry.fromLabel,
+                                            toLabel: entry.toLabel,
+                                          },
+                                        ]
+                                      : [];
+                                if (rows.length === 0) {
+                                  return (
+                                    <div key={`${entry.at}-${idx}`} className={styles.projectChangeCard}>
+                                      <p className={styles.changeLogSummaryMuted}>لا يوجد تفاصيل للتغيير.</p>
+                                    </div>
+                                  );
+                                }
+                                let absDate = '';
+                                try {
+                                  absDate = new Date(entry.at).toLocaleString('ar-SA', {
+                                    dateStyle: 'medium',
+                                    timeStyle: 'short',
+                                  });
+                                } catch (_) {
+                                  absDate = '';
+                                }
+                                return (
+                                  <div key={`${entry.at}-${idx}`} className={styles.projectChangeCard}>
+                                    {entry.optimistic && (
+                                      <div className={styles.changeLogPending}>جاري المزامنة مع السيرفر…</div>
+                                    )}
+                                    <div className={styles.changeLogMetaTop}>
+                                      <span className={styles.changeLogBy}>{entry.byName || '—'}</span>
+                                      {absDate && (
+                                        <time className={styles.changeLogAbsolute} dateTime={entry.at}>
+                                          {absDate}
+                                        </time>
+                                      )}
+                                      <span className={styles.changeLogWhenRel}>
+                                        ({formatRelativeTimeAr(entry.at)})
+                                      </span>
+                                    </div>
+                                    {rows.map((ch, i) => (
+                                      <div
+                                        key={`${ch.field}-${i}`}
+                                        className={i < rows.length - 1 ? styles.changeLogBlock : styles.changeLogBlockLast}
+                                      >
+                                        <div className={styles.changeLogFieldTag}>{ch.field}</div>
+                                        <div className={styles.changeLogTransition}>
+                                          <span className={styles.changeLogPillOld}>{ch.fromLabel}</span>
+                                          <span className={styles.changeLogArrow} aria-hidden>→</span>
+                                          <span className={styles.changeLogPillNew}>{ch.toLabel}</span>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              };
+
+                              if (entries.length > 0) {
+                                return (
+                                  <div className={styles.projectActivityScroll} role="log" aria-live="polite">
+                                    {entries.map((entry, idx) => renderEntryCard(entry, idx))}
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div className={styles.projectChangeCard}>
+                                  {sb.updatedByName ? (
+                                    <p className={styles.changeLogSummary}>
+                                      آخر من عدّل المشروع: <strong>{sb.updatedByName}</strong>
+                                    </p>
+                                  ) : (
+                                    <p className={styles.changeLogSummaryMuted}>
+                                      عند تعديل المشروع (الجدول أو «تعديل المشروع») يظهر هنا التاريخ ومن نفّذ التغيير وقبل/بعد لكل حقل تغيّر.
+                                    </p>
+                                  )}
+                                  {sb.updatedAt && (
+                                    <p className={styles.changeLogWhen}>{formatRelativeTimeAr(typeof sb.updatedAt === 'string' ? sb.updatedAt : new Date(sb.updatedAt).toISOString())}</p>
+                                  )}
+                                  <div className={styles.changeLogCurrentRow}>
+                                    <span className={styles.changeLogLabel}>الحالة الحالية</span>
+                                    <span className={bookingStatusBadgeClass(sb.status, styles)}>{getBookingStatusLabel(sb.status, STATUS_OPTIONS_BOOKING)}</span>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                          </aside>
                         </div>
                         </>
                         )}

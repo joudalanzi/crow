@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef } from 'r
 import { loadDataFromStorage, saveDataToStorage, loadDataFromLocalStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
 import { publicApi, adminApi, supervisorApi, employeeApi, getToken } from '../utils/api';
+import { bookingStatusFromApi } from '../utils/bookingStatusBridge';
 import { useAuth } from './AuthContext';
 
 // ─── دوال تحويل بيانات API → فرونت إند ──────────────────────────────
@@ -20,12 +21,24 @@ function toDateOnly(val) {
   if (Number.isNaN(d.getTime())) return '';
   return d.toISOString().slice(0, 10);
 }
-function mapApiBooking(b) {
+export function mapApiBooking(b) {
   const from = toDateOnly(b.preferred_date || b.dateFrom || '');
   const to = toDateOnly(b.end_date || b.dateTo || '');
   const dateStr =
     b.date ||
     (from ? (to && to !== from ? `${from} إلى ${to}` : from) : '');
+  const updatedAt =
+    b.updated_at != null
+      ? typeof b.updated_at === 'string'
+        ? b.updated_at
+        : new Date(b.updated_at).toISOString()
+      : null;
+  const updater =
+    b.last_updater ?? b.lastUpdater ?? (b.updated_by_user && typeof b.updated_by_user === 'object' ? b.updated_by_user : null);
+  const updatedByName =
+    (typeof updater?.name === 'string' && updater.name.trim()) ||
+    (typeof b.updated_by_name === 'string' && b.updated_by_name.trim()) ||
+    '';
   return {
     id: String(b.id),
     name: b.name || '',
@@ -36,8 +49,11 @@ function mapApiBooking(b) {
     dateFrom: from,
     dateTo: to || from,
     time: b.time || '',
-    status: b.status || 'pending',
+    status: bookingStatusFromApi(b.status || 'pending'),
     message: b.message || '',
+    lastActivity: b.last_activity ?? b.lastActivity ?? null,
+    updatedAt,
+    updatedByName,
   };
 }
 function mapApiDepartment(d) {
@@ -75,7 +91,20 @@ function mapApiProduct(p) {
     usageCap: {},
   };
 }
-function mapApiTask(t) {
+export function mapApiTask(t) {
+  const fromEmployees = Array.isArray(t.employees) ? t.employees.map((e) => String(e.id)) : [];
+  const employeeSchedules = {};
+  if (Array.isArray(t.employees)) {
+    for (const e of t.employees) {
+      const p = e.pivot || {};
+      employeeSchedules[String(e.id)] = {
+        startDate: toDateOnly(p.start_date) || '',
+        endDate: toDateOnly(p.end_date) || '',
+        time: p.time || '',
+        timeEnd: p.time_end || '',
+      };
+    }
+  }
   return {
     id: String(t.id),
     name: t.name || '',
@@ -83,9 +112,12 @@ function mapApiTask(t) {
     bookingId: t.booking_id != null ? String(t.booking_id) : (t.project_id != null ? String(t.project_id) : null),
     departmentId: null,
     assignedEmployeeId: t.employee_id != null ? String(t.employee_id) : null,
+    assignedEmployeeIds: fromEmployees.length ? fromEmployees : (t.employee_id != null ? [String(t.employee_id)] : []),
+    employeeSchedules,
     startDate: toDateOnly(t.start_date) || '',
     endDate: toDateOnly(t.end_date) || '',
     time: t.time || '',
+    timeEnd: t.time_end || '',
     status: t.status || 'pending',
     createdAt: t.created_at,
     updatedAt: t.updated_at,
@@ -154,6 +186,7 @@ export function mapApiSupportRequest(sr) {
     eventHeadline: ctx.headline || '',
     eventSubtitle: ctx.subtitle || '',
     createdAt: sr.created_at || new Date().toISOString(),
+    updatedAt: sr.updated_at || sr.created_at || null,
     resolvedAt: sr.responded_at || null,
     closedAt: sr.closed_at || null,
     forwardedToAdminAt: sr.forwarded_to_admin_at || null,
@@ -173,6 +206,8 @@ function mapApiProductBooking(pb) {
     startTime: startStr && startStr.length > 10 ? startStr.slice(11, 16) : '',
     endDate: toDateOnly(endStr),
     endTime: endStr && endStr.length > 10 ? endStr.slice(11, 16) : '',
+    createdAt: pb.created_at || null,
+    updatedAt: pb.updated_at || null,
   };
 }
 
@@ -192,7 +227,7 @@ const defaultArticles = [
 
 const defaultBookings = [
   { id: 1, name: 'أحمد محمد', email: 'ahmed@example.com', mobile: '', date: '2025-03-15 إلى 2025-03-15', dateFrom: '2025-03-15', dateTo: '2025-03-15', time: '10:00', subject: 'حفل تخرج', status: 'pending' },
-  { id: 2, name: 'سارة علي', email: 'sara@example.com', mobile: '', date: '2025-04-01 إلى 2025-04-01', dateFrom: '2025-04-01', dateTo: '2025-04-01', time: '14:00', subject: 'مؤتمر تقني', status: 'confirmed' },
+  { id: 2, name: 'سارة علي', email: 'sara@example.com', mobile: '', date: '2025-04-01 إلى 2025-04-01', dateFrom: '2025-04-01', dateTo: '2025-04-01', time: '14:00', subject: 'مؤتمر تقني', status: 'completed' },
 ];
 
 const defaultGalleryImages = [];
@@ -252,6 +287,29 @@ const defaultTasks = [
 const defaultProductSelections = [];
 const defaultTaskComments = [];
 const defaultSupportRequests = [];
+const defaultProjectActivityLogById = {};
+
+/** سجل «آخر تحديث للمشروع» لكل حجز — يُحفظ محلياً */
+const MAX_PROJECT_ACTIVITY_PERSIST = 60;
+
+function normalizeProjectActivityLog(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [bookingId, list] of Object.entries(raw)) {
+    if (!Array.isArray(list)) continue;
+    const cleaned = list
+      .filter((e) => e && typeof e === 'object' && typeof e.at === 'string')
+      .map((e) => ({
+        at: e.at,
+        byName: typeof e.byName === 'string' ? e.byName : '—',
+        changes: Array.isArray(e.changes) ? e.changes : [],
+        optimistic: Boolean(e.optimistic),
+      }))
+      .slice(0, MAX_PROJECT_ACTIVITY_PERSIST);
+    if (cleaned.length) out[String(bookingId)] = cleaned;
+  }
+  return out;
+}
 
 function getDefaultData() {
   return {
@@ -270,6 +328,7 @@ function getDefaultData() {
     productSelections: defaultProductSelections,
     taskComments: defaultTaskComments,
     supportRequests: defaultSupportRequests,
+    projectActivityLogById: defaultProjectActivityLogById,
   };
 }
 
@@ -314,6 +373,7 @@ function mergeLoadedData(parsed) {
       : Array.isArray(parsed.employeeRequests) && parsed.employeeRequests.length
         ? parsed.employeeRequests
         : defaultSupportRequests,
+    projectActivityLogById: normalizeProjectActivityLog(parsed.projectActivityLogById),
   };
 }
 
@@ -342,6 +402,7 @@ function buildToSave(data) {
     productSelections: data.productSelections || defaultProductSelections,
     taskComments: data.taskComments || defaultTaskComments,
     supportRequests: data.supportRequests || defaultSupportRequests,
+    projectActivityLogById: normalizeProjectActivityLog(data.projectActivityLogById),
   };
 }
 
@@ -434,7 +495,7 @@ export function AppDataProvider({ children }) {
     if (typeof window !== 'undefined' && window.location.pathname.includes('/admin/login')) return;
     if (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) {
       try {
-        const bookingsRes = await adminApi.bookings();
+        const bookingsRes = await adminApi.bookings({ perPage: 500, page: 1 });
         const bList = bookingsRes?.data ?? (Array.isArray(bookingsRes) ? bookingsRes : []);
         if (Array.isArray(bList)) {
           setData((d) => ({ ...d, bookings: bList.map(mapApiBooking) }));
@@ -536,7 +597,13 @@ export function AppDataProvider({ children }) {
         const commentsRes = await adminApi.comments(200);
         const cList = commentsRes?.data ?? (Array.isArray(commentsRes) ? commentsRes : []);
         if (Array.isArray(cList)) {
-          setData((d) => ({ ...d, taskComments: cList.map(mapApiComment) }));
+          setData((d) => {
+            const incoming = cList.map(mapApiComment);
+            const incomingIds = new Set(incoming.map((c) => String(c.id)));
+            const prev = d.taskComments || [];
+            const localOnly = prev.filter((c) => c.fromServer === false && !incomingIds.has(String(c.id)));
+            return { ...d, taskComments: [...incoming, ...localOnly] };
+          });
         }
       } catch (_) {}
     } else if (
@@ -556,7 +623,13 @@ export function AppDataProvider({ children }) {
         const ecRes = await employeeApi.allTaskComments();
         const cList = ecRes?.data ?? (Array.isArray(ecRes) ? ecRes : []);
         if (Array.isArray(cList)) {
-          setData((d) => ({ ...d, taskComments: cList.map(mapApiComment) }));
+          setData((d) => {
+            const incoming = cList.map(mapApiComment);
+            const incomingIds = new Set(incoming.map((c) => String(c.id)));
+            const prev = d.taskComments || [];
+            const localOnly = prev.filter((c) => c.fromServer === false && !incomingIds.has(String(c.id)));
+            return { ...d, taskComments: [...incoming, ...localOnly] };
+          });
         }
       } catch (_) {}
     }
@@ -600,9 +673,14 @@ export function AppDataProvider({ children }) {
   const setProductSelections = (fn) => setData((d) => ({ ...d, productSelections: fn(d.productSelections || defaultProductSelections) }));
   const setTaskComments = (fn) => setData((d) => ({ ...d, taskComments: fn(d.taskComments || defaultTaskComments) }));
   const setSupportRequests = (fn) => setData((d) => ({ ...d, supportRequests: fn(d.supportRequests || defaultSupportRequests) }));
+  const setProjectActivityLogById = (fn) =>
+    setData((d) => ({
+      ...d,
+      projectActivityLogById: fn(d.projectActivityLogById || defaultProjectActivityLogById),
+    }));
 
   return (
-    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setSupportRequests, refreshFromAPI }}>
+    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setSupportRequests, setProjectActivityLogById, refreshFromAPI }}>
       {children}
     </AppDataContext.Provider>
   );

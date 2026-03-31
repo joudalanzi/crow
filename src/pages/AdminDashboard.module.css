@@ -89,7 +89,8 @@
 }
 
 .section {
-  max-width: 900px;
+  max-width: 1280px;
+  width: 100%;
 }
 
 .sectionTitle {
@@ -180,6 +181,7 @@
 
 .tableWrap {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--bg-white);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-soft);
@@ -187,21 +189,72 @@
 
 .table {
   width: 100%;
+  min-width: 960px;
   border-collapse: collapse;
-  font-size: 0.95rem;
+  border-spacing: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  table-layout: auto;
 }
 
 .table th,
 .table td {
-  padding: 0.75rem 1rem;
+  padding: 0.5rem 0.75rem;
   text-align: right;
   border-bottom: 1px solid var(--border-light);
 }
 
 .table th {
-  font-weight: 700;
+  font-weight: 600;
+  font-size: 0.8125rem;
   color: var(--text-primary);
   background: var(--bg-card);
+}
+
+/* قوائم منسدلة داخل الجداول: نفس مقياس خط الجدول (متوسط) */
+.table .select {
+  font-size: inherit;
+  padding: 0.35rem 0.55rem;
+}
+
+/* عمود الحالة: نفس محاذاة بقية الجدول (بداية السطر في RTL = يمين) + عرض كافٍ للنص */
+.table .tableStatusCol {
+  text-align: start;
+  vertical-align: middle;
+  min-width: 12rem;
+}
+
+.table .tableStatusCol .select {
+  width: 100%;
+  min-width: 11rem;
+  max-width: 18rem;
+  box-sizing: border-box;
+}
+
+.table .tableStatusCol > span {
+  display: inline-block;
+  max-width: 18rem;
+}
+
+.bookingStatusEmployeeCell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  max-width: 18rem;
+}
+
+.bookingCompleteBtn {
+  font-size: 0.78rem !important;
+  padding: 0.25rem 0.55rem !important;
+  white-space: nowrap;
+}
+
+.bookingStatusDetailRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .table tbody tr:hover {
@@ -564,6 +617,38 @@
   cursor: not-allowed;
 }
 
+.taskPerEmployeeScheduleWrap {
+  margin: 0 0 1rem;
+}
+
+.taskPerEmployeeScheduleTitle {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  font-size: 0.95rem;
+  color: var(--text, #0f172a);
+}
+
+.taskEmployeeAlert {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  padding: 0.55rem 0.65rem;
+  border-radius: var(--radius, 8px);
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+
+.taskEmployeeRowBlocked {
+  background: #fafafa;
+  border-color: #e7e5e4 !important;
+}
+
+.taskEmployeeRowConflict {
+  border-color: #f87171 !important;
+  background: #fff7ed;
+}
+
 .bookingLayout {
   display: grid;
   grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
@@ -778,6 +863,31 @@
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+
+.bookingInfoItemFull {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.bookingLastUpdatesDetail {
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.bookingLastUpdatesCell {
+  min-width: 12rem;
+  max-width: 32rem;
+  font-size: inherit;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  vertical-align: top;
+  text-align: start;
+  word-break: break-word;
 }
 
 .bookingInfoLabel {
@@ -1077,20 +1187,194 @@
   pointer-events: auto;
 }
 
+/* صف: تعليقات + سجل آخر تحديث للمشروع */
+.projectCommentsLayout {
+  display: flex;
+  flex-direction: row;
+  gap: 1rem;
+  align-items: stretch;
+  margin-bottom: 1rem;
+}
+.projectCommentsCol {
+  flex: 1;
+  min-width: 0;
+}
+.projectUpdateAside {
+  flex: 0 0 min(320px, 38%);
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.projectUpdateAsideHeader {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+.projectActivityScroll {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-height: 0;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  padding-inline-end: 2px;
+}
+.projectChangeCard {
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, var(--bg-white) 0%, var(--bg-card) 100%);
+  padding: 0.85rem 1rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.changeLogPending {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--primary);
+  margin-bottom: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius);
+  background: rgba(59, 130, 246, 0.08);
+}
+.changeLogMetaTop {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border-light);
+}
+.changeLogAbsolute {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.changeLogWhenRel {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+.changeLogBlock {
+  margin-bottom: 0.85rem;
+}
+.changeLogBlockLast {
+  margin-bottom: 0;
+}
+.changeLogFieldTag {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  margin-bottom: 0.45rem;
+}
+.changeLogTransition {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  margin-bottom: 0.65rem;
+  font-size: 0.9rem;
+}
+.changeLogPillOld {
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #64748b;
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+.changeLogPillNew {
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+.changeLogArrow {
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+}
+.changeLogMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-light);
+  padding-top: 0.55rem;
+}
+.changeLogBy {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.changeLogWhen {
+  font-size: 0.8rem;
+}
+.changeLogSummary {
+  margin: 0 0 0.35rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+.changeLogSummaryMuted {
+  margin: 0 0 0.35rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.changeLogCurrentRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6rem;
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border-light);
+}
+.changeLogLabel {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.commentFeedHeader {
+  padding: 0.55rem 0.85rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-light);
+}
+
 .commentBox {
   border: 1px solid var(--border-light);
   border-radius: var(--radius);
   background: var(--bg-white);
   overflow: hidden;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 200px;
 }
 
 .commentFeed {
   display: flex;
   flex-direction: column;
   gap: 0;
-  max-height: 260px;
+  flex: 1;
+  max-height: min(340px, 48vh);
   overflow-y: auto;
+}
+@media (max-width: 900px) {
+  .projectCommentsLayout {
+    flex-direction: column;
+  }
+  .projectUpdateAside {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+  }
 }
 
 .commentCard {
@@ -2032,4 +2316,201 @@
   .profileGrid {
     grid-template-columns: 1fr;
   }
+}
+
+/* —— مشاريع (حجوزات): بحث، شارات حالة، آخر نشاط —— */
+.projectSearchRow {
+  margin: 0.75rem 0 1rem;
+  max-width: 32rem;
+}
+.projectSearchLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.projectSearchInput {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-light);
+  background: var(--bg-white);
+  font-size: 0.95rem;
+}
+.projectSearchInput::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.5;
+  font-weight: 400;
+}
+
+.bookingStatusPending,
+.bookingStatusInProgress,
+.bookingStatusConfirmed,
+.bookingStatusCompleted,
+.bookingStatusCancelled,
+.bookingStatusOther {
+  display: inline-block;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bookingStatusPending {
+  background: #fef9c3;
+  color: #854d0e;
+}
+.bookingStatusInProgress {
+  background: #dbeafe;
+  color: #1e40af;
+}
+.bookingStatusConfirmed {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.bookingStatusCompleted {
+  background: #dcfce7;
+  color: #166534;
+}
+.bookingStatusCancelled {
+  background: #fee2e2;
+  color: #991b1b;
+}
+.bookingStatusOther {
+  background: var(--bg-main);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-light);
+}
+
+/* —— الإشعارات —— */
+.notificationsList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin-top: 0.75rem;
+}
+.notificationCard {
+  background: var(--bg-white);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  text-align: right;
+}
+.notificationCardTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.notificationTypeBadge {
+  display: inline-block;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: linear-gradient(135deg, #e0e7ff 0%, #dbeafe 100%);
+  color: #1e3a8a;
+}
+.notificationAuditBadge {
+  display: inline-block;
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--bg-main);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-light);
+}
+.notificationTitle {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+.notificationBody {
+  margin: 0 0 0.65rem;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.notificationMeta {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.5rem 1rem;
+  font-size: 0.82rem;
+}
+.notificationMeta dt {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+.notificationMeta dd {
+  margin: 0.15rem 0 0;
+  color: var(--text-primary);
+}
+.notificationRel {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.notificationDetails {
+  margin-top: 0.65rem;
+  font-size: 0.82rem;
+}
+.notificationDetails summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.notificationMetaExtra {
+  margin: 0.5rem 0 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  background: var(--bg-main);
+  border: 1px solid var(--border-light);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.45rem 1rem;
+  font-size: 0.82rem;
+}
+.notificationMetaExtra dt {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+.notificationMetaExtra dd {
+  margin: 0.1rem 0 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.inlineCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--bg-main);
+  padding: 0.12em 0.4em;
+  border-radius: 4px;
+  border: 1px solid var(--border-light);
+}
+
+.notificationMetaJson {
+  margin: 0.5rem 0 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  background: var(--bg-main);
+  border: 1px solid var(--border-light);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-x: auto;
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: plaintext;
 }

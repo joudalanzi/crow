@@ -169,8 +169,17 @@ export const adminApi = {
   // Stats
   stats: () => get('/admin/stats'),
 
+  /** إشعارات النظام (المدير/السوبر أدمن: كل السجل؛ غيرهم: إشعاراتهم فقط) */
+  notifications: (page = 1, perPage = 30) =>
+    get(`/admin/notifications?per_page=${perPage}&page=${page}`),
+
   // Bookings
-  bookings:       (page)     => get(`/admin/bookings?per_page=20&page=${page || 1}`),
+  bookings:       (opts) => {
+    const o = typeof opts === 'number' ? { page: opts } : (opts || {});
+    const page = o.page ?? 1;
+    const perPage = o.perPage ?? 200;
+    return get(`/admin/bookings?per_page=${perPage}&page=${page}`);
+  },
   createBooking:  (data)     => post('/admin/bookings', data),
   updateBooking:  (id, data) => put(`/admin/bookings/${id}`, data),
   deleteBooking:  (id)       => del(`/admin/bookings/${id}`),
@@ -339,6 +348,8 @@ export const superAdminApi = {
 export const employeeApi = {
   /** مهام الموظف الحالي (للعرض مع المشاريع المرتبطة) */
   tasks: (perPage) => get(`/employee/tasks?per_page=${perPage || 200}&page=1`),
+  /** تعليم مشروع معيّن كمكتمل (صلاحية bookings.completeAssigned + تعيين على مهمة) */
+  completeAssignedBooking: (bookingId) => put(`/employee/bookings/${bookingId}/complete`, {}),
   /** تعليقات كل مهام الموظف (بديل /admin/comments عند عدم وجود tasks.edit) */
   allTaskComments: () => get('/employee/task-comments'),
   supportRequests: (perPage) => get(`/employee/support-requests?per_page=${perPage || 200}&page=1`),

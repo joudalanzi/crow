@@ -18,7 +18,7 @@ import styles from './AdminDashboard.module.css';
 // --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
 function getTabs(role, permissions = {}) {
   const has = (key) => Boolean(permissions[key]);
-  const tabs = [{ id: 'profile', label: 'الملف الشخصي' }, { id: 'notifications', label: 'الإشعارات' }];
+  const tabs = [{ id: 'profile', label: 'الملف الشخصي' }];
   if (has('bookings.view') || has('bookings.viewAssigned')) {
     tabs.push({
       id: 'projects',
@@ -29,6 +29,7 @@ function getTabs(role, permissions = {}) {
   if (has('blog.view'))        tabs.push({ id: 'blog',     label: 'إدارة المدونة' });
   if (has('departments.view')) tabs.push({ id: 'departments', label: 'الأقسام' });
   if (has('products.view'))    tabs.push({ id: 'products',    label: 'المنتجات' });
+  tabs.push({ id: 'notifications', label: 'الإشعارات' });
   if (has('users.view'))       tabs.push({ id: 'employees',   label: 'الموظفين' });
   // تبويب الأدوار: من يملك permissions.edit (الباكند يسمح بسوبر أدمن أو من لهم هذه الصلاحية)
   if (has('permissions.edit')) {
@@ -44,12 +45,20 @@ function getTabs(role, permissions = {}) {
 const NOTIFICATION_TYPE_LABELS = {
   task_created: 'مهمة',
   task_updated: 'تحديث مهمة',
+  task_deleted: 'حذف مهمة',
+  task_deleted_notice: 'حذف مهمة',
   task_assigned: 'تعيين',
   task_updated_notice: 'تحديث مهمة',
   task_comment: 'تعليق',
   comment_task: 'تعليق',
   booking_created: 'مشروع',
   booking_updated: 'مشروع',
+  booking_deleted: 'حذف مشروع',
+  booking_deleted_notice: 'حذف مشروع',
+  project_created: 'مشروع داخلي',
+  project_updated: 'مشروع داخلي',
+  project_deleted: 'مشروع داخلي',
+  project_manager_notice: 'مشروع (مدير)',
 };
 
 /** تسميات حقول meta القادمة من الـ API (بدل عرض JSON خام) */

@@ -1,7 +1,31 @@
+import { TASK_STATUS } from '../constants/roles';
+
 /**
  * تعارض جداول الموظفين بين المهام: تاريخ بداية/نهاية + وقت يومي (بداية–نهاية).
  * نفس الفكرة: يومان في نفس النطاق الزمني + تداخل أوقات في ذلك اليوم = غير متاح.
  */
+
+/**
+ * مهام مكتملة أو ملغاة لا تحجز الموظف.
+ * مهام مرتبطة بحجز حُذف من الواجهة (قائمة الحجوزات الحالية) لا تُحسب — تُمرَّر validBookingIds.
+ */
+export function taskCountsForAvailabilityConflict(task, options) {
+  if (!task || typeof task !== 'object') return false;
+  const st = String(task.status || '').toLowerCase();
+  if (st === TASK_STATUS.COMPLETED || st === TASK_STATUS.CANCELLED) return false;
+
+  const hasBooking = task.bookingId != null && String(task.bookingId).trim() !== '';
+  const hasProject = task.projectId != null && String(task.projectId).trim() !== '';
+  if (!hasBooking && !hasProject) return false;
+
+  const ids = options?.validBookingIds;
+  if (ids instanceof Set && task.bookingId != null && String(task.bookingId).trim() !== '') {
+    const bid = String(task.bookingId);
+    if (!ids.has(bid)) return false;
+  }
+
+  return true;
+}
 
 export function parseTimeToMinutes(hhmm) {
   if (hhmm == null || typeof hhmm !== 'string') return null;
@@ -13,15 +37,17 @@ export function parseTimeToMinutes(hhmm) {
   return h * 60 + mi;
 }
 
-/** نطاق الدقائق ليوم واحد؛ بدون وقت = اليوم كاملاً */
+/** نطاق الدقائق ليوم واحد؛ بدون وقت = اليوم كاملاً (متوافق مع TaskEmployeeWindowOverlap في الباكند) */
 function dayMinutesRange(time, timeEnd) {
   const ts = parseTimeToMinutes(time);
   const te = parseTimeToMinutes(timeEnd);
   if (ts == null && te == null) return [0, 24 * 60];
   const start = ts ?? 0;
   let end = te ?? start;
-  if (te == null && ts != null) end = start;
-  if (end < start) end = 24 * 60 - 1;
+  if (timeEnd == null || String(timeEnd).trim() === '') {
+    if (ts != null) end = start + 1;
+  }
+  if (end < start) end = start + 1;
   return [start, end];
 }
 
@@ -80,8 +106,9 @@ export function taskToWindowForEmployee(task, employeeId) {
  * @param {{ startDate, endDate, time, timeEnd }} proposed
  * @param {Array} tasks قائمة مهام الواجهة
  * @param {string|null} excludeTaskId مهمة يُستثنى (تعديل)
+ * @param {{ validBookingIds?: Set<string> }} [options]
  */
-export function isEmployeeAvailableForWindow(employeeId, proposed, tasks, excludeTaskId) {
+export function isEmployeeAvailableForWindow(employeeId, proposed, tasks, excludeTaskId, options) {
   const eid = String(employeeId);
   const win = {
     startDate: proposed.startDate || '',
@@ -93,6 +120,7 @@ export function isEmployeeAvailableForWindow(employeeId, proposed, tasks, exclud
 
   for (const t of tasks || []) {
     if (excludeTaskId != null && String(t.id) === String(excludeTaskId)) continue;
+    if (!taskCountsForAvailabilityConflict(t, options)) continue;
     const ids = Array.isArray(t.assignedEmployeeIds) ? t.assignedEmployeeIds : [];
     const primary = t.assignedEmployeeId ? [String(t.assignedEmployeeId)] : [];
     const all = [...new Set([...ids, ...primary].map(String))];
@@ -113,7 +141,7 @@ export function isEmployeeAvailableForWindow(employeeId, proposed, tasks, exclud
  * التحقق من جميع الموظفين المختارين قبل الحفظ.
  * `proposedByEmployee`: إما خريطة `{ [employeeId]: { startDate, endDate, time, timeEnd } }` أو كائن موحّد لكل الموظفين.
  */
-export function validateEmployeesForProposedTask(assignedIds, proposedByEmployee, tasks, excludeTaskId) {
+export function validateEmployeesForProposedTask(assignedIds, proposedByEmployee, tasks, excludeTaskId, options) {
   const ids = Array.isArray(assignedIds) ? assignedIds.filter(Boolean) : [];
   for (const id of ids) {
     const sid = String(id);
@@ -130,7 +158,8 @@ export function validateEmployeesForProposedTask(assignedIds, proposedByEmployee
       id,
       proposed || { startDate: '', endDate: '', time: '', timeEnd: '' },
       tasks,
-      excludeTaskId
+      excludeTaskId,
+      options
     );
     if (!r.ok) return r;
   }

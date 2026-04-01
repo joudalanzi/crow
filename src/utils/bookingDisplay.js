@@ -15,6 +15,7 @@ export function getBookingStatusLabel(status, statusOptions) {
 export function bookingStatusBadgeClass(status, styles) {
   const map = {
     pending: styles.bookingStatusPending,
+    under_review: styles.bookingStatusPending,
     in_progress: styles.bookingStatusInProgress,
     confirmed: styles.bookingStatusConfirmed,
     completed: styles.bookingStatusCompleted,

@@ -14,15 +14,19 @@ import {
 import { bookingStatusToApi } from '../utils/bookingStatusBridge';
 import { isEmployeeAvailableForWindow, validateEmployeesForProposedTask } from '../utils/employeeTaskAvailability';
 import styles from './AdminDashboard.module.css';
+import BookingRegistryTab from './BookingRegistryTab';
 
 // --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
 function getTabs(role, permissions = {}) {
   const has = (key) => Boolean(permissions[key]);
-  const tabs = [{ id: 'profile', label: 'الملف الشخصي' }];
+  const tabs = [];
+  if (has('bookings.registry')) {
+    tabs.push({ id: 'bookingRegistry', label: 'سجل الحجوزات' });
+  }
   if (has('bookings.view') || has('bookings.viewAssigned')) {
     tabs.push({
       id: 'projects',
-      label: has('bookings.view') ? 'المشاريع' : 'باقي المشاريع',
+      label: has('bookings.view') ? 'المشاريع' : 'مشاريعي',
     });
   }
   if (has('services.view'))    tabs.push({ id: 'services', label: 'إدارة الفعاليات والخدمات' });
@@ -51,6 +55,12 @@ const NOTIFICATION_TYPE_LABELS = {
   task_updated_notice: 'تحديث مهمة',
   task_comment: 'تعليق',
   comment_task: 'تعليق',
+  comment_created: 'تعليق',
+  comment_updated: 'تعليق',
+  comment_deleted: 'تعليق',
+  taskfile_created: 'ملف مهمة',
+  taskfile_updated: 'ملف مهمة',
+  taskfile_deleted: 'ملف مهمة',
   booking_created: 'مشروع',
   booking_updated: 'مشروع',
   booking_deleted: 'حذف مشروع',
@@ -59,6 +69,41 @@ const NOTIFICATION_TYPE_LABELS = {
   project_updated: 'مشروع داخلي',
   project_deleted: 'مشروع داخلي',
   project_manager_notice: 'مشروع (مدير)',
+  employess_created: 'موظف',
+  employess_updated: 'موظف',
+  employess_deleted: 'موظف',
+  department_created: 'قسم',
+  department_updated: 'قسم',
+  department_deleted: 'قسم',
+  product_created: 'منتج',
+  product_updated: 'منتج',
+  product_deleted: 'منتج',
+  role_created: 'دور',
+  role_updated: 'دور',
+  role_deleted: 'دور',
+  role_permissions_updated: 'صلاحيات دور',
+  event_created: 'فعالية',
+  event_updated: 'فعالية',
+  event_deleted: 'فعالية',
+  service_created: 'خدمة',
+  service_updated: 'خدمة',
+  service_deleted: 'خدمة',
+  blogpost_created: 'مقال',
+  blogpost_updated: 'مقال',
+  blogpost_deleted: 'مقال',
+  supportrequest_created: 'طلب دعم',
+  supportrequest_updated: 'طلب دعم',
+  supportrequest_deleted: 'طلب دعم',
+  galleryimage_created: 'معرض أعمال',
+  galleryimage_updated: 'معرض أعمال',
+  galleryimage_deleted: 'معرض أعمال',
+  serviceeventimage_created: 'صورة فعالية',
+  serviceeventimage_updated: 'صورة فعالية',
+  serviceeventimage_deleted: 'صورة فعالية',
+  productbooking_created: 'حجز منتج',
+  productbooking_updated: 'حجز منتج',
+  productbooking_deleted: 'حجز منتج',
+  audit: 'سجل',
 };
 
 /** تسميات حقول meta القادمة من الـ API (بدل عرض JSON خام) */
@@ -66,7 +111,23 @@ const NOTIFICATION_META_LABELS = {
   task_id: 'رقم المهمة',
   booking_id: 'رقم المشروع (الحجز)',
   comment_id: 'رقم التعليق',
-  project_id: 'رقم المشروع',
+  project_id: 'رقم المشروع الداخلي',
+  employee_id: 'رقم الموظف',
+  department_id: 'رقم القسم',
+  product_id: 'رقم المنتج',
+  role_id: 'رقم الدور',
+  event_id: 'رقم الفعالية',
+  service_id: 'رقم الخدمة',
+  blog_post_id: 'رقم المقال',
+  support_request_id: 'رقم طلب الدعم',
+  gallery_image_id: 'رقم صورة المعرض',
+  service_event_image_id: 'رقم صورة الفعالية',
+  task_file_id: 'رقم الملف',
+  product_booking_id: 'رقم حجز المنتج',
+  model: 'النوع',
+  event: 'الحدث',
+  permission_names: 'الصلاحيات',
+  record_id: 'المعرّف',
 };
 
 const STATUS_OPTIONS_BOOKING = [
@@ -346,6 +407,45 @@ function proposedForEmployeeFromTaskForm(f, employeeId) {
   };
 }
 
+/** التاريخ + الوقت (بداية/نهاية) إلزاميان قبل حفظ المهمة */
+function validateTaskDateTimeRequired(taskForm, getEmployeeLabel) {
+  const ids = Array.isArray(taskForm?.assignedEmployeeIds)
+    ? taskForm.assignedEmployeeIds.filter((x) => /^\d+$/.test(String(x)))
+    : [];
+  const who = (id) => (typeof getEmployeeLabel === 'function' ? getEmployeeLabel(id) : `#${id}`);
+  if (ids.length > 0) {
+    for (const id of ids) {
+      const p = proposedForEmployeeFromTaskForm(taskForm, id);
+      if (!toDateOnly(p.startDate)) {
+        return { ok: false, message: `حدد «من تاريخ» للموظف ${who(id)}.` };
+      }
+      if (!toDateOnly(p.endDate || p.startDate)) {
+        return { ok: false, message: `حدد «إلى تاريخ» للموظف ${who(id)}.` };
+      }
+      if (!String(p.time || '').trim()) {
+        return { ok: false, message: `حدد «من وقت» للموظف ${who(id)}.` };
+      }
+      if (!String(p.timeEnd || '').trim()) {
+        return { ok: false, message: `حدد «إلى وقت» للموظف ${who(id)}.` };
+      }
+    }
+    return { ok: true };
+  }
+  if (!toDateOnly(taskForm.startDate)) {
+    return { ok: false, message: 'حدد تاريخ البداية للمهمة.' };
+  }
+  if (!toDateOnly(taskForm.endDate || taskForm.startDate)) {
+    return { ok: false, message: 'حدد تاريخ النهاية للمهمة.' };
+  }
+  if (!String(taskForm.time || '').trim()) {
+    return { ok: false, message: 'حدد وقت البداية للمهمة.' };
+  }
+  if (!String(taskForm.timeEnd || '').trim()) {
+    return { ok: false, message: 'حدد وقت النهاية للمهمة.' };
+  }
+  return { ok: true };
+}
+
 /** غلاف يجعل النقر في أي مكان على الحقل يفتح منتقي التاريخ/الوقت */
 function DateTimeClickWrap({ children, className = '' }) {
   const ref = useRef(null);
@@ -447,9 +547,12 @@ export default function AdminDashboard() {
     roles = [],
     setRoles,
     refreshFromAPI,
+    refreshBookingsFromAPI,
   } = useAppData();
   const navigate = useNavigate();
   const tabs = getTabs(role, user?.permissions || {});
+  /** معرفات التبويبات + الملف الشخصي (يُعرض أسفل القائمة مع روابط الرئيسية) */
+  const sidebarTabIds = useMemo(() => [...tabs.map((t) => t.id), 'profile'], [tabs]);
   const seesOnlyAssignedBookings =
     (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) &&
     !hasPermission('users.view') &&
@@ -485,7 +588,11 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState('projects');
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [taskForm, setTaskForm] = useState(null);
+  /** توفر الموظف حسب التقويم (date_ranges) — مفتاح = id الموظف، false = غير متاح */
+  const [taskCalendarAvail, setTaskCalendarAvail] = useState({});
   const [bookingForm, setBookingForm] = useState(null);
+  const [bookingSaveLoading, setBookingSaveLoading] = useState(false);
+  const bookingSaveInFlight = useRef(false);
   const [serviceForm, setServiceForm] = useState(null);
   const [articleForm, setArticleForm] = useState(null);
   const [departmentForm, setDepartmentForm] = useState(null);
@@ -527,6 +634,8 @@ export default function AdminDashboard() {
     lastPage: 1,
     error: null,
   });
+  /** عدد إشعارات النشاط بعد آخر فتح لقائمة الإشعارات (من السيرفر) */
+  const [notificationsUnread, setNotificationsUnread] = useState(0);
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
   const serviceFileRef = useRef(null);
   const articleFileRef = useRef(null);
@@ -536,11 +645,10 @@ export default function AdminDashboard() {
 
   // إذا كان التبويب الحالي غير موجود في القائمة (مثلاً إلغاء صلاحية المشاريع)، انتقل لأول تبويب — قبل الرسم لتفادي وميض محتوى غير مسموح
   useLayoutEffect(() => {
-    const tabIds = tabs.map((t) => t.id);
-    if (tabIds.length && !tabIds.includes(activeTab)) {
-      setActiveTab(tabIds[0]);
+    if (sidebarTabIds.length && !sidebarTabIds.includes(activeTab)) {
+      setActiveTab(sidebarTabIds[0]);
     }
-  }, [tabs, activeTab]);
+  }, [sidebarTabIds, activeTab]);
 
   // تحديث الصلاحيات من الأدوار المخزّنة + جلب البيانات من API (لمن لديه صلاحية عرض الحجوزات)
   useEffect(() => {
@@ -581,7 +689,38 @@ export default function AdminDashboard() {
     }
   }, [activeTab, user]);
 
-  const seesAllSystemNotifications = Boolean(user?.is_admin) || user?.role === 'super_admin';
+  const seesAllSystemNotifications =
+    Boolean(user?.is_admin) || user?.role === 'super_admin' || user?.role === 'admin';
+
+  const handleNotificationOpen = async (n) => {
+    if (!getToken() || n.is_read) return;
+    try {
+      await adminApi.markNotificationRead(n.id);
+      setNotificationsFeed((s) => ({
+        ...s,
+        items: s.items.map((x) =>
+          x.id === n.id ? { ...x, is_read: true, read_at: new Date().toISOString() } : x
+        ),
+      }));
+      setNotificationsUnread((c) => Math.max(0, c - 1));
+    } catch (_) {
+      /* ignore */
+    }
+  };
+
+  const handleNotificationHide = async (n, e) => {
+    e?.stopPropagation?.();
+    if (!getToken() || !n.is_read) return;
+    try {
+      await adminApi.hideNotification(n.id);
+      setNotificationsFeed((s) => ({
+        ...s,
+        items: s.items.filter((x) => x.id !== n.id),
+      }));
+    } catch (_) {
+      /* ignore */
+    }
+  };
 
   const loadNotificationsPage = async (page = 1) => {
     setNotificationsFeed((s) => ({ ...s, loading: true, error: null }));
@@ -611,6 +750,31 @@ export default function AdminDashboard() {
     loadNotificationsPage(1);
   }, [activeTab, user?.id]);
 
+  // شارة «إشعارات جديدة»: جلب العدد عند الدخول وعند عودة التركيز للنافذة
+  useEffect(() => {
+    if (!user?.id || !getToken()) return;
+    let cancelled = false;
+    const fetchUnread = () => {
+      adminApi
+        .notificationsUnreadCount()
+        .then((res) => {
+          if (!cancelled && typeof res?.count === 'number') {
+            setNotificationsUnread(res.count);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchUnread();
+    const onFocus = () => fetchUnread();
+    window.addEventListener('focus', onFocus);
+    const interval = window.setInterval(fetchUnread, 120000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
+    };
+  }, [user?.id]);
+
   // عند فتح تبويب الأدوار: جلب أحدث الأدوار من الـ API
   useEffect(() => {
     if (activeTab !== 'roles') return;
@@ -639,6 +803,13 @@ export default function AdminDashboard() {
     acc[b.id] = b;
     return acc;
   }, {});
+
+  const taskAvailabilityOptions = useMemo(
+    () => ({
+      validBookingIds: new Set((bookings || []).map((b) => String(b.id))),
+    }),
+    [bookings]
+  );
 
   const employees = (users || []).filter((u) => u.role === 'employee');
   const getEmployeesByDepartment = (deptId) =>
@@ -681,6 +852,7 @@ export default function AdminDashboard() {
       employeeSchedules: {},
       status: TASK_STATUS.PENDING,
       bookingId: forBookingId || null,
+      projectId: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
@@ -733,18 +905,72 @@ export default function AdminDashboard() {
     }
     const selectedConflicts = [];
     for (const id of ids) {
-      const r = isEmployeeAvailableForWindow(String(id), proposedByEmp[String(id)], tasks, excludeId);
-      if (!r.ok) {
+      const r = isEmployeeAvailableForWindow(String(id), proposedByEmp[String(id)], tasks, excludeId, taskAvailabilityOptions);
+      const calBusy = taskCalendarAvail[String(id)] === false;
+      if (!r.ok || calBusy) {
         const u = (users || []).find((x) => String(x.id) === String(id));
+        const parts = [];
+        if (!r.ok) parts.push(r.message || 'تعارض مع مهمة أخرى');
+        if (calBusy) parts.push('غير متاح حسب التقويم (حجز في نفس الفترة)');
         selectedConflicts.push({
           id: String(id),
           name: u?.name || u?.email || id,
-          message: r.message || '',
+          message: parts.join(' — '),
         });
       }
     }
     return { selectedConflicts };
-  }, [taskForm, tasks, users]);
+  }, [taskForm, tasks, users, taskAvailabilityOptions, taskCalendarAvail]);
+
+  useEffect(() => {
+    if (!taskForm) {
+      setTaskCalendarAvail({});
+      return;
+    }
+    const ids = Array.isArray(taskForm.assignedEmployeeIds)
+      ? taskForm.assignedEmployeeIds.filter((x) => /^\d+$/.test(String(x)))
+      : [];
+    if (ids.length === 0) {
+      setTaskCalendarAvail({});
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const next = {};
+      for (const id of ids) {
+        const p = proposedForEmployeeFromTaskForm(taskForm, id);
+        const df = toDateOnly(p.startDate);
+        const dt = toDateOnly(p.endDate || p.startDate);
+        if (!df || !dt) {
+          next[String(id)] = null;
+          continue;
+        }
+        try {
+          const res = await adminApi.checkEmployeeAvailability({
+            employee_id: Number(id),
+            date_from: df,
+            date_to: dt,
+          });
+          next[String(id)] = res?.is_available === false ? false : res?.is_available === true ? true : null;
+        } catch {
+          next[String(id)] = null;
+        }
+      }
+      if (!cancelled) setTaskCalendarAvail(next);
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    taskForm?.assignedEmployeeIds?.join(','),
+    taskForm?.startDate,
+    taskForm?.endDate,
+    taskForm?.time,
+    taskForm?.timeEnd,
+    taskForm?.employeeSchedules && JSON.stringify(taskForm.employeeSchedules),
+    taskForm?.id,
+  ]);
 
   useEffect(() => {
     setTaskEmployeeClickHint(null);
@@ -794,7 +1020,16 @@ export default function AdminDashboard() {
   };
 
   const saveTask = async () => {
-    if (!taskForm?.name?.trim()) return;
+    if (!taskForm?.name?.trim()) {
+      alert('أدخل اسماً للمهمة قبل الحفظ.');
+      return;
+    }
+    const empLabel = (uid) => (users || []).find((u) => String(u.id) === String(uid))?.name || `#${uid}`;
+    const schedCheck = validateTaskDateTimeRequired(taskForm, empLabel);
+    if (!schedCheck.ok) {
+      alert(schedCheck.message);
+      return;
+    }
     const employeeIds = Array.isArray(taskForm.assignedEmployeeIds) ? taskForm.assignedEmployeeIds.filter((x) => /^\d+$/.test(String(x))) : [];
     const primaryEmployeeId =
       employeeIds.length > 0
@@ -806,13 +1041,27 @@ export default function AdminDashboard() {
     }
     for (const id of employeeIds) {
       const p = proposedByEmp[String(id)];
-      if (!p?.startDate?.trim()) {
-        setTaskEmployeeClickHint('حدد «من تاريخ» لكل موظف في الجدول.');
+      const df = toDateOnly(p.startDate);
+      const dt = toDateOnly(p.endDate || p.startDate);
+      try {
+        const res = await adminApi.checkEmployeeAvailability({
+          employee_id: Number(id),
+          date_from: df,
+          date_to: dt,
+        });
+        if (res?.is_available === false) {
+          alert(
+            `الموظف ${empLabel(id)} غير متاح في هذه الفترة (يوجد حجز على التقويم يتقاطع مع التواريخ).`
+          );
+          return;
+        }
+      } catch {
+        alert('تعذّر التحقق من توفر الموظف على السيرفر. تحقق من الاتصال ثم أعد المحاولة.');
         return;
       }
     }
     const excludeId = taskForm.id && /^\d+$/.test(String(taskForm.id)) ? taskForm.id : null;
-    const preCheck = validateEmployeesForProposedTask(employeeIds, proposedByEmp, tasks, excludeId);
+    const preCheck = validateEmployeesForProposedTask(employeeIds, proposedByEmp, tasks, excludeId, taskAvailabilityOptions);
     if (!preCheck.ok) {
       setTaskEmployeeClickHint(preCheck.message || 'موظف غير متاح في هذه الفترة.');
       return;
@@ -1663,10 +1912,13 @@ export default function AdminDashboard() {
   };
   const cancelBookingForm = () => setBookingForm(null);
   const saveBooking = async () => {
+    if (bookingSaveInFlight.current || bookingSaveLoading) return;
     // حقل واحد للتواصل: إما بريد أو جوال — نرسل القيمة للحقل المناسب فقط
     const contact = (bookingForm?.mobile || bookingForm?.email || '').trim();
     const hasContact = !!contact;
     if (!bookingForm?.name?.trim() || !hasContact) return;
+    bookingSaveInFlight.current = true;
+    setBookingSaveLoading(true);
     const isEmail = contact.includes('@');
     const apiPayload = {
       name:           bookingForm.name.trim(),
@@ -1731,15 +1983,30 @@ export default function AdminDashboard() {
         setProjectActivityLogById((p) => removeOptimisticHead(p, String(bookingForm.id)));
         alertApiError(err, 'فشل تحديث المشروع');
         return;
+      } finally {
+        bookingSaveInFlight.current = false;
+        setBookingSaveLoading(false);
       }
     } else {
-      // إضافة جديد
-      let newId = String(Date.now());
+      // إضافة جديد: نعرض المشروع فوراً من ردّ الـ POST دون انتظار جلب القائمة الكاملة
       try {
         const created = await adminApi.createBooking(apiPayload);
-        newId = String(created?.id ?? created?.data?.id ?? newId);
+        const raw =
+          created && typeof created === 'object' && !Array.isArray(created)
+            ? created.data ?? created
+            : null;
+        if (raw != null && raw.id != null) {
+          const mapped = mapApiBooking(raw);
+          setBookings((prev) => {
+            const list = Array.isArray(prev) ? prev : [];
+            const idStr = String(mapped.id);
+            return [mapped, ...list.filter((b) => String(b.id) !== idStr)];
+          });
+        }
       } catch (err) {
-        if (silenceClientError(err)) return;
+        if (silenceClientError(err)) {
+          return;
+        }
         const data = err?.response?.data ?? err?.data ?? {};
         const msg = data?.message;
         const errors = data?.errors;
@@ -1752,24 +2019,37 @@ export default function AdminDashboard() {
           alert('فشل إضافة المشروع. تحقق من البيانات (مثلاً رقم الجوال بصيغة 05xxxxxxxx).');
         }
         return;
+      } finally {
+        bookingSaveInFlight.current = false;
+        setBookingSaveLoading(false);
       }
-      const newBooking = { ...bookingForm, id: newId, date: `${bookingForm.dateFrom} إلى ${bookingForm.dateTo || bookingForm.dateFrom}` };
-      setBookings((prev) => [newBooking, ...prev]);
     }
-    try {
-      await refreshFromAPI?.();
-    } catch (_) {
-      /* تزامن الجدول مع السيرفر بعد حفظ المشروع */
+    // مزامنة القائمة مع السيرفر فقط لمن يستلم من GET كل الحجوزات (مثل AdminBookingController: bookings.view + bookings.edit).
+    // إذا استدعيناها لمن يرى «مشاريعي» فقط (حجوزات فيها مهمة له)، يُستبعد المشروع الجديد قبل إنشاء مهمة فيختفي بعد ثوانٍ.
+    const seesFullBookingList =
+      hasPermission('bookings.view') && hasPermission('bookings.edit');
+    if (seesFullBookingList) {
+      void refreshBookingsFromAPI?.().catch(() => {});
     }
     setBookingForm(null);
   };
   const deleteBooking = async (id) => {
     if (!window.confirm('هل أنت متأكد من حذف هذا المشروع؟')) return;
-    setBookings((prev) => prev.filter((b) => b.id !== id));
-    setBookingForm((f) => (f?.id === id ? null : f));
     try {
       await adminApi.deleteBooking(id);
+      setBookings((prev) => prev.filter((b) => String(b.id) !== String(id)));
+      setBookingForm((f) => (String(f?.id) === String(id) ? null : f));
     } catch (err) {
+      // 404 = السجل غير موجود في السيرفر (ليست مشكلة صلاحية؛ الصلاحية تُرجع 403)
+      if (err?.status === 404) {
+        alert(
+          'هذا المشروع غير موجود على السيرفر (رقم قديم، أو حُذف مسبقاً، أو قاعدة بيانات مختلفة). سيتم تحديث القائمة.'
+        );
+        try {
+          await refreshBookingsFromAPI?.();
+        } catch (_) {}
+        return;
+      }
       alertApiError(err, 'فشل حذف المشروع');
     }
   };
@@ -2418,7 +2698,18 @@ export default function AdminDashboard() {
                 className={`${styles.tab} ${activeTab === tab.id ? styles.tabActive : ''}`}
                 onClick={() => setActiveTab(tab.id)}
               >
-                {tab.label}
+                <span className={styles.tabInner}>
+                  {tab.label}
+                  {tab.id === 'notifications' && notificationsUnread > 0 && (
+                    <span
+                      className={styles.tabBadge}
+                      title={`${notificationsUnread} جديد`}
+                      aria-label={`${notificationsUnread} إشعار لم يُعرض بعد`}
+                    >
+                      {notificationsUnread > 99 ? '99+' : notificationsUnread}
+                    </span>
+                  )}
+                </span>
               </button>
               {tab.sub && activeTab === tab.id && (
                 <div className={styles.subTabs}>
@@ -2437,14 +2728,30 @@ export default function AdminDashboard() {
             </div>
           ))}
         </nav>
-        <Link to="/" className={styles.homeLink}>الرئيسية</Link>
+        {seesAllSystemNotifications && (
+          <Link to="/admin/notifications-report" className={styles.homeLink}>
+            سجل إشعارات
+          </Link>
+        )}
+        <button
+          type="button"
+          className={`${styles.tab} ${activeTab === 'profile' ? styles.tabActive : ''}`}
+          onClick={() => setActiveTab('profile')}
+          style={{ width: '100%', marginTop: '0.35rem' }}
+        >
+          <span className={styles.tabInner}>الملف الشخصي</span>
+        </button>
+        <Link to="/" className={styles.homeLink}>
+          الرئيسية
+        </Link>
         <button type="button" className={styles.logoutBtn} onClick={handleLogout}>
           تسجيل الخروج
         </button>
       </aside>
 
       <main className={styles.main}>
-        {devSessionWithoutApiToken && (
+        {/* يظهر فقط في npm run dev — في build الإنتاج (import.meta.env.PROD) يُزال بالكامل ولا يؤثر على السيرفر */}
+        {import.meta.env.DEV && devSessionWithoutApiToken && (
           <div className={styles.devApiBanner} role="status">
             <strong>تنبيه التطوير:</strong> أنت مسجّل دخولاً محلياً بدون JWT من السيرفر. أي حفظ عبر الـ API سيعرض رسالة خطأ —
             شغّل الباكند ثم <strong>سجّل خروج</strong> و<strong>دخول</strong> من جديد بحساب حقيقي ليُخزَّن التوكن في المتصفح.
@@ -2457,7 +2764,7 @@ export default function AdminDashboard() {
             <p className={styles.sectionHint}>
               {seesAllSystemNotifications
                 ? 'سجل شامل: كل التحديثات في النظام (مشاريع، مهام، تعليقات) مع من نفّذ الفعل والوقت.'
-                : 'إشعاراتك فقط: تعيينات على مهام، تعليقات على مهامك، وتحديثات تخصك.'}
+                : 'إشعارات تخصك فقط: ما قمت به أنت، ملفك الشخصي، مشاريعك (الحجوزات) والمهام والمشاريع الداخلية والفعاليات المرتبطة بعملك، التعليقات والمرفقات وحجوزات المنتجات على مهامك، وطلبات الدعم الخاصة بك.'}
             </p>
             {notificationsFeed.error ? (
               <p className={styles.empty} role="alert">
@@ -2466,11 +2773,12 @@ export default function AdminDashboard() {
             ) : notificationsFeed.loading && notificationsFeed.items.length === 0 ? (
               <p className={styles.empty}>جاري التحميل…</p>
             ) : notificationsFeed.items.length === 0 ? (
-              <p className={styles.empty}>لا توجد إشعارات بعد. إن كنت نفّذت إجراءات للتو، تأكد من تشغيل الهجرة على السيرفر: <code className={styles.inlineCode}>php artisan migrate</code> (جدول <code className={styles.inlineCode}>system_notifications</code>).</p>
+              <p className={styles.empty}>لا توجد إشعارات بعد. السجل يُبنى من نشاط النظام (activity log) بعد تعديل مشاريع أو مهام أو تعليقات.</p>
             ) : (
               <div className={styles.notificationsList}>
                 {notificationsFeed.items.map((n) => {
-                  const typeLabel = NOTIFICATION_TYPE_LABELS[n.type] || n.type || 'حدث';
+                  const typeLabel = n.category_label_ar || NOTIFICATION_TYPE_LABELS[n.type] || n.type || 'حدث';
+                  const eventAr = n.event_label_ar || '';
                   let abs = '';
                   try {
                     if (n.created_at) {
@@ -2483,16 +2791,56 @@ export default function AdminDashboard() {
                     abs = '';
                   }
                   const rel = n.created_at ? formatRelativeTimeAr(n.created_at) : '';
+                  const isUnread = !n.is_read;
                   return (
-                    <article key={n.id} className={styles.notificationCard}>
+                    <article
+                      key={n.id}
+                      className={`${styles.notificationCard} ${isUnread ? styles.notificationCardUnread : ''}`}
+                      onClick={() => handleNotificationOpen(n)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter' || ev.key === ' ') {
+                          ev.preventDefault();
+                          handleNotificationOpen(n);
+                        }
+                      }}
+                    >
                       <div className={styles.notificationCardTop}>
                         <span className={styles.notificationTypeBadge}>{typeLabel}</span>
+                        {eventAr ? (
+                          <span className={styles.notificationEventBadge} title="نوع العملية">
+                            {eventAr}
+                          </span>
+                        ) : null}
                         {n.is_audit && seesAllSystemNotifications && (
                           <span className={styles.notificationAuditBadge}>سجل نظام</span>
                         )}
                       </div>
                       <h4 className={styles.notificationTitle}>{n.title}</h4>
                       {n.body ? <p className={styles.notificationBody}>{n.body}</p> : null}
+                      <div className={styles.notificationReadRow}>
+                        <span
+                          className={`${styles.notificationReadStatus} ${
+                            n.is_read ? styles.notificationReadStatusRead : styles.notificationReadStatusUnread
+                          }`}
+                        >
+                          {n.is_read ? 'تم الاطلاع' : 'لم يتم الاطلاع'}
+                        </span>
+                        <button
+                          type="button"
+                          className={styles.notificationHideBtn}
+                          disabled={!n.is_read}
+                          title={
+                            n.is_read
+                              ? 'إخفاء الإشعار من القائمة'
+                              : 'اطلع على الإشعار أولاً بالنقر على البطاقة'
+                          }
+                          onClick={(ev) => handleNotificationHide(n, ev)}
+                        >
+                          حذف من القائمة
+                        </button>
+                      </div>
                       <dl className={styles.notificationMeta}>
                         <div>
                           <dt>من</dt>
@@ -2551,7 +2899,7 @@ export default function AdminDashboard() {
         {activeTab === 'projects' && (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) && (
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>
-              {hasPermission('bookings.view') ? 'مشاريع' : 'باقي المشاريع'}
+              {hasPermission('bookings.view') ? 'مشاريع' : 'مشاريعي'}
             </h3>
             {!bookingForm && (
               <div className={styles.projectSearchRow}>
@@ -2666,7 +3014,14 @@ export default function AdminDashboard() {
                   />
                 </label>
                 <div className={styles.formActions}>
-                  <button type="button" className={styles.submitBtn} onClick={saveBooking}>حفظ</button>
+                  <button
+                    type="button"
+                    className={styles.submitBtn}
+                    onClick={saveBooking}
+                    disabled={bookingSaveLoading}
+                  >
+                    {bookingSaveLoading ? 'جاري الحفظ…' : 'حفظ'}
+                  </button>
                   <button type="button" className={styles.secondaryBtn} onClick={cancelBookingForm}>إلغاء</button>
                 </div>
               </div>
@@ -2763,6 +3118,32 @@ export default function AdminDashboard() {
                       </span>
                       <span style={{ transform: taskEmployeeDropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}>▾</span>
                     </button>
+                    {(taskEmployeeConflictInfo.selectedConflicts.length > 0 || taskEmployeeClickHint) && (
+                      <div
+                        role="alert"
+                        className={styles.taskEmployeeAlert}
+                        style={{ marginTop: '0.5rem', width: '100%', boxSizing: 'border-box' }}
+                      >
+                        {taskEmployeeConflictInfo.selectedConflicts.length > 0 && (
+                          <div>
+                            <strong>تنبيه:</strong> موظفون محددون غير متاحين (مهام أخرى أو التقويم) — عدّل التاريخ أو الوقت، أو أزل التعيين:
+                            <ul style={{ margin: '0.35rem 0 0 1rem', padding: 0 }}>
+                              {taskEmployeeConflictInfo.selectedConflicts.map((c) => (
+                                <li key={c.id}>
+                                  <span style={{ fontWeight: 600 }}>{c.name}</span>
+                                  {c.message ? ` — ${c.message}` : ''}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {taskEmployeeClickHint && (
+                          <p style={{ margin: taskEmployeeConflictInfo.selectedConflicts.length ? '0.5rem 0 0' : 0 }}>
+                            {taskEmployeeClickHint}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {taskEmployeeDropdownOpen && (
                       <div
                         style={{
@@ -2827,7 +3208,8 @@ export default function AdminDashboard() {
                                     sid,
                                     proposedForEmployeeFromTaskForm(sim, sid),
                                     tasks,
-                                    excludeId
+                                    excludeId,
+                                    taskAvailabilityOptions
                                   ).ok;
                                 })
                                 .map((u) => String(u.id));
@@ -2871,32 +3253,10 @@ export default function AdminDashboard() {
                             borderRadius: '999px',
                             border: '1px solid var(--border-light)',
                             fontSize: '0.85rem',
-                            marginBottom: '0.5rem',
-                            boxSizing: 'border-box',
+                          marginBottom: '0.5rem',
+                          boxSizing: 'border-box',
                           }}
                         />
-                        {(taskEmployeeConflictInfo.selectedConflicts.length > 0 || taskEmployeeClickHint) && (
-                          <div role="alert" className={styles.taskEmployeeAlert} style={{ marginBottom: '0.5rem' }}>
-                            {taskEmployeeConflictInfo.selectedConflicts.length > 0 && (
-                              <div>
-                                <strong>تنبيه:</strong> موظفون محددون غير متاحين في الفترة الحالية — عدّل التاريخ أو الوقت، أو أزل التعيين:
-                                <ul style={{ margin: '0.35rem 0 0 1rem', padding: 0 }}>
-                                  {taskEmployeeConflictInfo.selectedConflicts.map((c) => (
-                                    <li key={c.id}>
-                                      <span style={{ fontWeight: 600 }}>{c.name}</span>
-                                      {c.message ? ` — ${c.message}` : ''}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                            {taskEmployeeClickHint && (
-                              <p style={{ margin: taskEmployeeConflictInfo.selectedConflicts.length ? '0.5rem 0 0' : 0 }}>
-                                {taskEmployeeClickHint}
-                              </p>
-                            )}
-                          </div>
-                        )}
                         <div
                           style={{
                             maxHeight: 220,
@@ -2926,12 +3286,18 @@ export default function AdminDashboard() {
                               const isSelected = Array.isArray(taskForm.assignedEmployeeIds) && taskForm.assignedEmployeeIds.includes(String(u.id));
                               const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
                               const inDept = deptSelected && taskForm.departmentIds.includes(String(u.departmentId || ''));
-                              const avail = isEmployeeAvailableForWindow(
+                              const rWin = isEmployeeAvailableForWindow(
                                 String(u.id),
                                 proposedForEmployeeFromTaskForm(taskForm, u.id),
                                 tasks,
-                                taskForm.id && /^\d+$/.test(String(taskForm.id)) ? taskForm.id : null
+                                taskForm.id && /^\d+$/.test(String(taskForm.id)) ? taskForm.id : null,
+                                taskAvailabilityOptions
                               );
+                              const calBusy = taskCalendarAvail[String(u.id)] === false;
+                              const avail = {
+                                ok: rWin.ok && !calBusy,
+                                message: calBusy ? 'غير متاح حسب التقويم' : rWin.message,
+                              };
                               const blockSelect = !avail.ok && !isSelected;
                               const selectedButConflict = isSelected && !avail.ok;
                               return (
@@ -3007,7 +3373,12 @@ export default function AdminDashboard() {
                 </label>
                 {Array.isArray(taskForm.assignedEmployeeIds) && taskForm.assignedEmployeeIds.length > 0 && (
                   <div className={styles.taskPerEmployeeScheduleWrap}>
-                    <span className={styles.taskPerEmployeeScheduleTitle}>التواريخ والأوقات لكل موظف</span>
+                    <span className={styles.taskPerEmployeeScheduleTitle}>
+                      التواريخ والأوقات لكل موظف{' '}
+                      <span style={{ fontWeight: 400, fontSize: '0.85rem', color: 'var(--text-secondary, #64748b)' }}>
+                        (مطلوب: من/إلى تاريخ ومن/إلى وقت)
+                      </span>
+                    </span>
                     <div className={styles.tableWrap} style={{ overflowX: 'auto' }}>
                       <table className={styles.table}>
                         <thead>
@@ -3142,6 +3513,11 @@ export default function AdminDashboard() {
                     rows={2}
                   />
                 </label>
+                {(!Array.isArray(taskForm.assignedEmployeeIds) || taskForm.assignedEmployeeIds.length === 0) && (
+                  <p className={styles.sectionHint} style={{ margin: '0 0 0.5rem' }}>
+                    عند عدم اختيار موظفين: التواريخ وأوقات البداية/النهاية في الصف التالي مطلوبة.
+                  </p>
+                )}
                 <div className={styles.formRow}>
                   {(!Array.isArray(taskForm.assignedEmployeeIds) || taskForm.assignedEmployeeIds.length === 0) && (
                     <>
@@ -3230,7 +3606,7 @@ export default function AdminDashboard() {
                     type="button"
                     className={styles.submitBtn}
                     onClick={saveTask}
-                    disabled={!taskForm?.name?.trim() || taskEmployeeConflictInfo.selectedConflicts.length > 0}
+                    disabled={taskEmployeeConflictInfo.selectedConflicts.length > 0}
                     title={
                       taskEmployeeConflictInfo.selectedConflicts.length > 0
                         ? 'أزل الموظفين غير المتاحين أو عدّل الفترة قبل الحفظ'
@@ -4106,6 +4482,8 @@ export default function AdminDashboard() {
             )}
           </section>
         )}
+
+        {activeTab === 'bookingRegistry' && hasPermission('bookings.registry') && <BookingRegistryTab />}
 
         {/* --- Services (unchanged) --- */}
         {activeTab === 'services' && hasPermission('services.view') && (

@@ -266,7 +266,7 @@ export function AuthProvider({ children }) {
   const canAssignTasks        = hasPermission('tasks.add');
   const canEditProductSelection = hasPermission('resources.book');
 
-  /** وضع التطوير: دخول محلي بدون سيرفر — اللوحة تعمل لكن طلبات /api/* تفشل بدون JWT */
+  /** وضع التطوير فقط (DEV=false في npm run build — لا يُصدَر للمستخدمين على الإنتاج) */
   const devSessionWithoutApiToken = import.meta.env.DEV && Boolean(user) && !apiJwtPresent;
 
   return (

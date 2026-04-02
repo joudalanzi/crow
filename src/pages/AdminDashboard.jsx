@@ -599,6 +599,7 @@ export default function AdminDashboard() {
   const [productForm, setProductForm] = useState(null);
   const [selectedProductId, setSelectedProductId] = useState(null);
   const [userForm, setUserForm] = useState(null);
+  const [userFormEmailError, setUserFormEmailError] = useState('');
   const [showEmployeePassword, setShowEmployeePassword] = useState(false);
   const [roleForm, setRoleForm] = useState(null);
   const allPermsTrue = React.useMemo(
@@ -2343,15 +2344,18 @@ export default function AdminDashboard() {
   const employeeRoleId = (roles || []).find((r) => String(r.name) === 'employee')?.id;
   const addUser = () => {
     setShowEmployeePassword(false);
+    setUserFormEmailError('');
     setUserForm({ id: null, email: '', password: '', role: employeeRoleId ?? '', name: '', departmentId: '', mobile: '' });
   };
   const editUser = (u) => {
     setShowEmployeePassword(false);
+    setUserFormEmailError('');
     const roleId = (roles || []).find((r) => String(r.name) === String(u.role) || String(r.id) === String(u.role))?.id ?? u.role;
     setUserForm({ ...u, password: '', role: roleId, departmentId: u.departmentId ?? '' });
   };
   const cancelUserForm = () => {
     setShowEmployeePassword(false);
+    setUserFormEmailError('');
     setUserForm(null);
   };
   const firstFieldError = (errors, key) => {
@@ -2360,6 +2364,9 @@ export default function AdminDashboard() {
     if (Array.isArray(v) && v.length) return v[0];
     return '';
   };
+  /** تحقق بسيط يطابق أغلب حالات Laravel `email` ويمنع الطلب قبل الوصول للخادم */
+  const isValidEmailFormat = (s) =>
+    typeof s === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
   /** رسالة Laravel لقاعدة unique على البريد (en) أو ترجمات شائعة — بدون مطابقة عريضة قد تُخطئ */
   const isEmailUniqueTakenMessage = (text) =>
     typeof text === 'string' &&
@@ -2367,6 +2374,12 @@ export default function AdminDashboard() {
       /مُستخدمة من قبل|مستخدمة من قبل|مسجل مسبقاً|مسجّل مسبقاً|من قِبل مستخدم آخر/i.test(text));
   const saveUser = async () => {
     if (!userForm?.email?.trim() || !userForm?.name?.trim()) return;
+    const emailTrim = userForm.email.trim().toLowerCase();
+    if (!isValidEmailFormat(emailTrim)) {
+      setUserFormEmailError('أدخل بريداً إلكترونياً صالحاً (مثل name@example.com).');
+      return;
+    }
+    setUserFormEmailError('');
     // التحقق من كلمة المرور عند الإنشاء
     if (!userForm.id) {
       if (!userForm.password?.trim()) { alert('كلمة المرور مطلوبة'); return; }
@@ -2375,7 +2388,6 @@ export default function AdminDashboard() {
     if (userForm.password && userForm.password.trim().length > 0 && userForm.password.trim().length < 6) {
       alert('كلمة المرور يجب أن تكون 6 أحرف على الأقل'); return;
     }
-    const emailTrim = userForm.email.trim().toLowerCase();
     const existingByEmail = (users || []).find((u) => String(u.email || '').toLowerCase() === emailTrim);
     const sameUser =
       userForm.id != null && existingByEmail && String(existingByEmail.id) === String(userForm.id);
@@ -2409,10 +2421,12 @@ export default function AdminDashboard() {
         if (silenceClientError(err)) return;
         const msg = firstFieldError(err?.data?.errors, 'email') || err?.data?.message || '';
         if (msg) {
-          alert(
+          setUserFormEmailError(
             isEmailUniqueTakenMessage(msg)
               ? 'هذا البريد مسجّل بالفعل لموظف آخر. تحقق من قائمة الموظفين.'
-              : 'خطأ: ' + msg,
+              : /valid email address/i.test(msg)
+                ? 'أدخل بريداً إلكترونياً صالحاً (مثل name@example.com).'
+                : 'خطأ: ' + msg,
           );
           return;
         }
@@ -2440,11 +2454,15 @@ export default function AdminDashboard() {
         if (emailErr) {
           if (isEmailUniqueTakenMessage(emailErr)) {
             await refreshFromAPI?.();
-            alert(
+            setUserFormEmailError(
               'هذا البريد مسجّل مسبقاً في النظام. تم تحديث قائمة الموظفين — راجع القائمة أو جرّب بريداً آخر.',
             );
           } else {
-            alert('البريد الإلكتروني: ' + emailErr);
+            setUserFormEmailError(
+              /valid email address/i.test(String(emailErr))
+                ? 'أدخل بريداً إلكترونياً صالحاً (مثل name@example.com).'
+                : 'البريد الإلكتروني: ' + emailErr,
+            );
           }
           return;
         }
@@ -2472,6 +2490,7 @@ export default function AdminDashboard() {
       }
       setUsers((prev) => [...prev, { id: newId, ...frontPayload, password: userForm.password }]);
     }
+    setUserFormEmailError('');
     setUserForm(null);
   };
   const deleteUser = async (id) => {
@@ -4902,7 +4921,22 @@ export default function AdminDashboard() {
                 <h4>{userForm.id ? 'تعديل موظف' : 'إضافة موظف'}</h4>
                 <label className={styles.field}>
                   <span>البريد الإلكتروني (لتسجيل الدخول)</span>
-                  <input type="email" value={userForm.email || ''} onChange={(e) => setUserForm((f) => ({ ...f, email: e.target.value }))} placeholder="example@email.com" dir="ltr" />
+                  <input
+                    type="email"
+                    value={userForm.email || ''}
+                    onChange={(e) => {
+                      setUserFormEmailError('');
+                      setUserForm((f) => ({ ...f, email: e.target.value }));
+                    }}
+                    placeholder="example@email.com"
+                    dir="ltr"
+                    aria-invalid={userFormEmailError ? 'true' : undefined}
+                  />
+                  {userFormEmailError ? (
+                    <p className={styles.profileError} style={{ marginTop: '0.4rem' }}>
+                      {userFormEmailError}
+                    </p>
+                  ) : null}
                 </label>
                 <label className={styles.field}>
                   <span>كلمة السر {userForm.id ? '(اتركها فارغة للإبقاء على الحالية)' : ''}</span>

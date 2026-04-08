@@ -53,6 +53,7 @@ export const ALL_PERMISSIONS = {
   'bookings.changeStatus': 'تغيير حالة المشروع',
   'bookings.completeAssigned': 'إغلاق المشروع المعيّن (مكتمل)',
   'bookings.editTaskDate': 'تعديل تاريخ ووقت المهمة',
+  'bookings.registry': 'سجل الحجوزات (عرض حجوزات الموارد لكل موظف)',
   // المهام
   'tasks.add':          'إضافة مهمة للمشروع',
   'tasks.edit':         'تعديل مهمة',
@@ -114,7 +115,7 @@ export const ALL_PERMISSIONS = {
 
 // مجموعات الصلاحيات للعرض في واجهة الإدارة
 export const PERMISSION_GROUPS = [
-  { label: 'المشاريع',             keys: ['bookings.view','bookings.viewAssigned','bookings.add','bookings.edit','bookings.delete','bookings.changeStatus','bookings.completeAssigned','bookings.editTaskDate'] },
+  { label: 'المشاريع',             keys: ['bookings.view','bookings.viewAssigned','bookings.add','bookings.edit','bookings.delete','bookings.changeStatus','bookings.completeAssigned','bookings.editTaskDate','bookings.registry'] },
   { label: 'المهام',               keys: ['tasks.add','tasks.edit','tasks.delete','tasks.changeStatus'] },
   { label: 'المنتجات وحجز الموارد', keys: ['resources.viewTable','resources.book','resources.requestMissing','resources.requestBooked','resources.notes','resources.acknowledgment'] },
   { label: 'نظام طلبات الدعم',     keys: ['support.viewEmployeeRequests','support.escalateToAdmin','support.notifyEmployee','support.cancelAndNotify','support.handleSupervisorRequests','support.resolveRequest','support.cancelRequest'] },
@@ -133,7 +134,7 @@ const allTrue = Object.fromEntries(Object.keys(ALL_PERMISSIONS).map((k) => [k, t
 export const DEFAULT_ROLE_PERMISSIONS = {
   super_admin: { ...allTrue },
   admin: {
-    'bookings.view': true, 'bookings.add': true, 'bookings.edit': true, 'bookings.delete': true, 'bookings.changeStatus': true, 'bookings.editTaskDate': true,
+    'bookings.view': true, 'bookings.add': true, 'bookings.edit': true, 'bookings.delete': true, 'bookings.changeStatus': true, 'bookings.editTaskDate': true, 'bookings.registry': true,
     'tasks.add': true, 'tasks.edit': true, 'tasks.delete': true, 'tasks.changeStatus': true,
     'resources.viewTable': true, 'resources.book': false, 'resources.requestMissing': false, 'resources.requestBooked': false, 'resources.notes': false, 'resources.acknowledgment': false,
     'support.viewEmployeeRequests': true, 'support.escalateToAdmin': false, 'support.notifyEmployee': false, 'support.cancelAndNotify': false, 'support.handleSupervisorRequests': false, 'support.resolveRequest': true, 'support.cancelRequest': true,
@@ -147,7 +148,7 @@ export const DEFAULT_ROLE_PERMISSIONS = {
     'attachments.edit': true,
   },
   supervisor: {
-    'bookings.view': true, 'bookings.add': false, 'bookings.edit': true, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.editTaskDate': true,
+    'bookings.view': true, 'bookings.add': false, 'bookings.edit': true, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.editTaskDate': true, 'bookings.registry': true,
     'tasks.add': true, 'tasks.edit': true, 'tasks.delete': true, 'tasks.changeStatus': true,
     'resources.viewTable': true, 'resources.book': false, 'resources.requestMissing': false, 'resources.requestBooked': false, 'resources.notes': false, 'resources.acknowledgment': false,
     'support.viewEmployeeRequests': true, 'support.escalateToAdmin': true, 'support.notifyEmployee': true, 'support.cancelAndNotify': true, 'support.handleSupervisorRequests': true, 'support.resolveRequest': false, 'support.cancelRequest': false,

@@ -5,6 +5,7 @@ import HomePage from './pages/HomePage';
 import BlogPage from './pages/BlogPage';
 import AdminLogin from './pages/AdminLogin';
 import AdminDashboard from './pages/AdminDashboard';
+import NotificationReportPage from './pages/NotificationReportPage';
 
 function ProtectedDashboard({ children }) {
   const { user, ready } = useAuth();
@@ -24,6 +25,14 @@ export default function App() {
         element={
           <ProtectedDashboard>
             <AdminDashboard />
+          </ProtectedDashboard>
+        }
+      />
+      <Route
+        path="/admin/notifications-report"
+        element={
+          <ProtectedDashboard>
+            <NotificationReportPage />
           </ProtectedDashboard>
         }
       />

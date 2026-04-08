@@ -6,6 +6,8 @@
 /** استجابة السيرفر → قيم عرض الواجهة (مكتمل بدل confirmed) */
 export function bookingStatusFromApi(apiStatus) {
   const s = String(apiStatus || 'pending').toLowerCase();
+  // السيرفر يخزّن under_review — الواجهة تستخدم pending مع «قيد المراجعة»
+  if (s === 'under_review') return 'pending';
   if (s === 'confirmed') return 'completed';
   if (s === 'rejected') return 'cancelled';
   if (s === 'in_progress') return 'in_progress';

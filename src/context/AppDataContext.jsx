@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { loadDataFromStorage, saveDataToStorage, loadDataFromLocalStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
 import { publicApi, adminApi, supervisorApi, employeeApi, getToken } from '../utils/api';
@@ -94,7 +94,19 @@ function mapApiProduct(p) {
 export function mapApiTask(t) {
   const fromEmployees = Array.isArray(t.employees) ? t.employees.map((e) => String(e.id)) : [];
   const employeeSchedules = {};
-  if (Array.isArray(t.employees)) {
+  if (Array.isArray(t.employee_schedules)) {
+    for (const row of t.employee_schedules) {
+      const id = row.employee_id != null ? String(row.employee_id) : '';
+      if (!id) continue;
+      employeeSchedules[id] = {
+        startDate: toDateOnly(row.start_date) || '',
+        endDate: toDateOnly(row.end_date) || '',
+        time: row.time || '',
+        timeEnd: row.time_end || '',
+      };
+    }
+  }
+  if (Object.keys(employeeSchedules).length === 0 && Array.isArray(t.employees)) {
     for (const e of t.employees) {
       const p = e.pivot || {};
       employeeSchedules[String(e.id)] = {
@@ -109,7 +121,8 @@ export function mapApiTask(t) {
     id: String(t.id),
     name: t.name || '',
     description: t.description || '',
-    bookingId: t.booking_id != null ? String(t.booking_id) : (t.project_id != null ? String(t.project_id) : null),
+    bookingId: t.booking_id != null ? String(t.booking_id) : null,
+    projectId: t.project_id != null ? String(t.project_id) : null,
     departmentId: null,
     assignedEmployeeId: t.employee_id != null ? String(t.employee_id) : null,
     assignedEmployeeIds: fromEmployees.length ? fromEmployees : (t.employee_id != null ? [String(t.employee_id)] : []),
@@ -281,7 +294,7 @@ const defaultRoles = [
 ];
 
 const defaultTasks = [
-  { id: 'task1', name: 'تصوير حفل التخرج', description: 'تصوير وتوثيق حفل التخرج', departmentId: 'dept1', assignedEmployeeId: '4', startDate: '2025-03-15', endDate: '2025-03-15', time: '10:00', status: 'pending', bookingId: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+  { id: 'task1', name: 'تصوير حفل التخرج', description: 'تصوير وتوثيق حفل التخرج', departmentId: 'dept1', assignedEmployeeId: '4', startDate: '2025-03-15', endDate: '2025-03-15', time: '10:00', status: 'pending', bookingId: 1, projectId: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
 ];
 
 const defaultProductSelections = [];
@@ -487,21 +500,34 @@ export function AppDataProvider({ children }) {
     });
   }, [data]);
 
+  /** تحديث قائمة المشاريع (الحجوزات) فقط — أسرع من refreshFromAPI الكامل بعد حفظ مشروع. */
+  const refreshBookingsFromAPI = useCallback(async () => {
+    const tokenData = getToken();
+    if (!tokenData?.token) return;
+    if (typeof window !== 'undefined' && window.location.pathname.includes('/admin/login')) return;
+    if (
+      !hasPermission('bookings.view') &&
+      !hasPermission('bookings.viewAssigned') &&
+      !hasPermission('bookings.registry')
+    ) {
+      return;
+    }
+    try {
+      const bookingsRes = await adminApi.bookings({ perPage: 500, page: 1 });
+      const bList = bookingsRes?.data ?? (Array.isArray(bookingsRes) ? bookingsRes : []);
+      if (Array.isArray(bList)) {
+        setData((d) => ({ ...d, bookings: bList.map(mapApiBooking) }));
+      }
+    } catch (_) {}
+  }, [hasPermission]);
+
   // تحديث البيانات من API — يُستدعى من الداشبورد فقط لمن لديه صلاحية (مثلاً bookings.view)
   // نستدعي كل endpoint فقط إذا كان للمستخدم الصلاحية المناسبة (تفادي 403 للمشرف)
   const refreshFromAPI = async () => {
     const tokenData = getToken();
     if (!tokenData?.token) return;
     if (typeof window !== 'undefined' && window.location.pathname.includes('/admin/login')) return;
-    if (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) {
-      try {
-        const bookingsRes = await adminApi.bookings({ perPage: 500, page: 1 });
-        const bList = bookingsRes?.data ?? (Array.isArray(bookingsRes) ? bookingsRes : []);
-        if (Array.isArray(bList)) {
-          setData((d) => ({ ...d, bookings: bList.map(mapApiBooking) }));
-        }
-      } catch (_) {}
-    }
+    await refreshBookingsFromAPI();
     if (role === 'super_admin' || hasPermission('departments.view')) {
       try {
         const depsRes = await adminApi.departments();
@@ -680,7 +706,7 @@ export function AppDataProvider({ children }) {
     }));
 
   return (
-    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setSupportRequests, setProjectActivityLogById, refreshFromAPI }}>
+    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setSupportRequests, setProjectActivityLogById, refreshBookingsFromAPI, refreshFromAPI }}>
       {children}
     </AppDataContext.Provider>
   );

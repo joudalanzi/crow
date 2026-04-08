@@ -138,6 +138,7 @@ async function requestForm(method, path, formData) {
 const get  = (path, fetchOpts)        => request('GET',    path, undefined, fetchOpts);
 const post = (path, body, fetchOpts)  => request('POST',   path, body, fetchOpts);
 const put  = (path, body, fetchOpts)  => request('PUT',    path, body, fetchOpts);
+const patch = (path, body, fetchOpts) => request('PATCH',  path, body, fetchOpts);
 const del  = (path, fetchOpts)        => request('DELETE', path, undefined, fetchOpts);
 const postForm = (path, formData) => requestForm('POST', path, formData);
 
@@ -172,17 +173,47 @@ export const adminApi = {
   /** إشعارات النظام (المدير/السوبر أدمن: كل السجل؛ غيرهم: إشعاراتهم فقط) */
   notifications: (page = 1, perPage = 30) =>
     get(`/admin/notifications?per_page=${perPage}&page=${page}`),
+  /** نفس القائمة بما فيها المقروءة (مسار صريح) */
+  notificationsAll: (page = 1, perPage = 30) =>
+    get(`/admin/notifications/all?per_page=${perPage}&page=${page}`),
+  notificationsUnreadCount: () => get('/admin/notifications/unread-count'),
+  markNotificationRead: (activityId) => patch(`/admin/notifications/${activityId}/read`, {}),
+  hideNotification: (activityId) => post(`/admin/notifications/${activityId}/hide`, {}),
+  /** تقرير إداري: صفوف تفاعل المستخدمين مع الإشعارات */
+  notificationsReport: (page = 1, perPage = 50) =>
+    get(`/admin/notifications/report?per_page=${perPage}&page=${page}`),
 
   // Bookings
   bookings:       (opts) => {
     const o = typeof opts === 'number' ? { page: opts } : (opts || {});
     const page = o.page ?? 1;
     const perPage = o.perPage ?? 200;
-    return get(`/admin/bookings?per_page=${perPage}&page=${page}`);
+    const p = new URLSearchParams();
+    p.set('per_page', String(perPage));
+    p.set('page', String(page));
+    if (o.onlyTrashed) p.set('only_trashed', '1');
+    return get(`/admin/bookings?${p.toString()}`);
   },
   createBooking:  (data)     => post('/admin/bookings', data),
   updateBooking:  (id, data) => put(`/admin/bookings/${id}`, data),
   deleteBooking:  (id)       => del(`/admin/bookings/${id}`),
+  /** سجل حجوزات الموارد مجمّع حسب الموظف (صلاحية bookings.registry). opts: { booking_id?, internal_only? } */
+  bookingRegistry: (registryStatus = 'all', opts = {}) => {
+    const p = new URLSearchParams();
+    p.set('registry_status', String(registryStatus || 'all'));
+    if (opts && typeof opts === 'object') {
+      if (opts.booking_id != null && opts.booking_id !== '') {
+        p.set('booking_id', String(opts.booking_id));
+      }
+      if (opts.internal_only) {
+        p.set('internal_only', '1');
+      }
+    }
+    const q = p.toString();
+    return get(`/admin/booking-registry?${q}`);
+  },
+  /** توفر الموظف حسب date_ranges (تعارض مع حجوزات محجوزة على التقويم) */
+  checkEmployeeAvailability: (data) => post('/admin/employee-availability', data),
 
   // Events
   events:         (page)     => get(`/admin/events?per_page=20&page=${page || 1}`),

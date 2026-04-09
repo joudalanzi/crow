@@ -15,6 +15,7 @@ import { bookingStatusToApi } from '../utils/bookingStatusBridge';
 import { isEmployeeAvailableForWindow, validateEmployeesForProposedTask } from '../utils/employeeTaskAvailability';
 import styles from './AdminDashboard.module.css';
 import BookingRegistryTab from './BookingRegistryTab';
+import CrowdsModal from '../components/CrowdsModal';
 
 // --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
 function getTabs(role, permissions = {}) {
@@ -588,6 +589,7 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState('projects');
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [taskForm, setTaskForm] = useState(null);
+  const [crowdsBookingId, setCrowdsBookingId] = useState(null);
   /** توفر الموظف حسب التقويم (date_ranges) — مفتاح = id الموظف، false = غير متاح */
   const [taskCalendarAvail, setTaskCalendarAvail] = useState({});
   const [bookingForm, setBookingForm] = useState(null);
@@ -638,6 +640,7 @@ export default function AdminDashboard() {
   /** عدد إشعارات النشاط بعد آخر فتح لقائمة الإشعارات (من السيرفر) */
   const [notificationsUnread, setNotificationsUnread] = useState(0);
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
+  const bookingDetailsRef = useRef(null);
   const serviceFileRef = useRef(null);
   const articleFileRef = useRef(null);
   const virtualEventFileRef = useRef(null);
@@ -823,6 +826,19 @@ export default function AdminDashboard() {
     ? (tasks || []).find((t) => String(t.bookingId) === String(selectedBookingId))
     : null;
   const taskDetailComments = linkedTask ? (taskComments || []).filter((c) => c.taskId === linkedTask.id && c.isPrivate) : [];
+
+  // عند اختيار مشروع من الجدول: انقل العرض مباشرة لتفاصيله (بدون سكرول يدوي)
+  useEffect(() => {
+    if (!selectedBookingId) return;
+    const el = bookingDetailsRef.current;
+    if (!el) return;
+    try {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch {
+      // بعض البيئات قد لا تدعم smooth
+      el.scrollIntoView();
+    }
+  }, [selectedBookingId]);
   const taskDetailSupportRequests = linkedTask ? (supportRequests || []).filter((r) => r.taskId === linkedTask.id) : [];
   /** عمود «آخر تحديث» + التعليقات جنباً إلى جنب؛ إن لم يُعرض اللوح نُبقي السطر في بطاقة المشروع */
   const showProjectCommentsLogPanel =
@@ -3703,7 +3719,7 @@ export default function AdminDashboard() {
 
                 {/* عند النقر على المشروع: تفاصيل المشروع ثم جدول إدارة المهام ثم جدول المنتجات وحجز الموارد */}
                 {selectedBooking && (
-                  <div className={styles.taskDetailPanel}>
+                  <div className={styles.taskDetailPanel} ref={bookingDetailsRef}>
                     <h4 className={styles.detailPanelMainTitle}>{selectedBooking.name}</h4>
                     <div className={styles.bookingInfoGrid}>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>id</span><span>{selectedBooking.id}</span></div>
@@ -3768,6 +3784,11 @@ export default function AdminDashboard() {
                       <div className={styles.formActions} style={{ marginTop: '0.75rem', marginBottom: '1.5rem' }}>
                         {hasPermission('bookings.edit') && <button type="button" className={styles.secondaryBtn} onClick={() => editBooking(selectedBooking)}>تعديل المشروع</button>}
                         {hasPermission('bookings.delete') && <button type="button" className={styles.dangerBtn} onClick={() => { deleteBooking(selectedBooking.id); setSelectedBookingId(null); }}>حذف المشروع</button>}
+                        {hasPermission('crowds.manage') && (
+                          <button type="button" className={styles.secondaryBtn} onClick={() => setCrowdsBookingId(selectedBooking.id)}>
+                            إضافة حشود
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -5223,6 +5244,14 @@ export default function AdminDashboard() {
           </div>
         )}
       </main>
+
+      {crowdsBookingId && (
+        <CrowdsModal
+          bookingId={crowdsBookingId}
+          bookingName={(bookings || []).find((b) => String(b.id) === String(crowdsBookingId))?.name || selectedBooking?.name || ''}
+          onClose={() => setCrowdsBookingId(null)}
+        />
+      )}
     </div>
   );
 }

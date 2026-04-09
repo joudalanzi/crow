@@ -367,6 +367,51 @@ export const adminApi = {
   deleteRole:      (id)       => del(`/super-admin/roles/${id}`),
   // تحديث دور مستخدم (نرسل role_id العددي)
   updateUserRole:  (id, roleId) => put(`/super-admin/users/${id}/role`, { role: Number(roleId) }),
+
+  // ─── Crowds / Invitations (حشود) ─────────────────────────
+  crowdsTemplate: () => get('/admin/crowds/template'),
+  crowdsList: (bookingId, page = 1, perPage = 200) =>
+    get(`/admin/bookings/${bookingId}/crowds?per_page=${perPage}&page=${page}`),
+  crowdsExport: (bookingId) => get(`/admin/bookings/${bookingId}/crowds/export`),
+  createCrowds: (bookingId, people, opts = {}) =>
+    post(`/admin/bookings/${bookingId}/crowds`, {
+      people,
+      send_email: Boolean(opts.send_email),
+      send_sms: Boolean(opts.send_sms),
+    }),
+  importCrowds: (bookingId, file, opts = {}) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('send_email', Boolean(opts.send_email) ? '1' : '0');
+    fd.append('send_sms', Boolean(opts.send_sms) ? '1' : '0');
+    return postForm(`/admin/bookings/${bookingId}/crowds/import`, fd);
+  },
+  parseCrowdsExcel: (bookingId, file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return postForm(`/admin/bookings/${bookingId}/crowds/parse`, fd);
+  },
+
+  // Logos for invitation HTML
+  crowdsLogos: (bookingId) => get(`/admin/bookings/${bookingId}/crowds/logos`),
+  uploadCrowdsLogo: (bookingId, file, meta = {}) => {
+    const fd = new FormData();
+    fd.append('image', file);
+    if (meta.title) fd.append('title', meta.title);
+    if (meta.order != null) fd.append('order', String(meta.order));
+    return postForm(`/admin/bookings/${bookingId}/crowds/logos`, fd);
+  },
+  deleteCrowdsLogo: (bookingId, logoId) => del(`/admin/bookings/${bookingId}/crowds/logos/${logoId}`),
+
+  crowdsPhotos: (bookingId) => get(`/admin/bookings/${bookingId}/crowds/photos`),
+  uploadCrowdsPhoto: (bookingId, file, meta = {}) => {
+    const fd = new FormData();
+    fd.append('image', file);
+    if (meta.title) fd.append('title', meta.title);
+    if (meta.order != null) fd.append('order', String(meta.order));
+    return postForm(`/admin/bookings/${bookingId}/crowds/photos`, fd);
+  },
+  deleteCrowdsPhoto: (bookingId, photoId) => del(`/admin/bookings/${bookingId}/crowds/photos/${photoId}`),
 };
 
 // ─── Super Admin: طابور التصعيد (employess + isSuperAdmin على المسارات) ───

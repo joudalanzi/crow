@@ -696,6 +696,8 @@ export default function AdminDashboard() {
   const seesAllSystemNotifications =
     Boolean(user?.is_admin) || user?.role === 'super_admin' || user?.role === 'admin';
 
+  const canAttendance = hasPermission('attendance.scan');
+
   const handleNotificationOpen = async (n) => {
     if (!getToken() || n.is_read) return;
     try {
@@ -2768,6 +2770,7 @@ export default function AdminDashboard() {
             سجل إشعارات
           </Link>
         )}
+        {/* لوحة الحضور يتم فتحها من داخل المشروع (جنب إضافة حشود) */}
         <button
           type="button"
           className={`${styles.tab} ${activeTab === 'profile' ? styles.tabActive : ''}`}
@@ -3788,6 +3791,15 @@ export default function AdminDashboard() {
                           <button type="button" className={styles.secondaryBtn} onClick={() => setCrowdsBookingId(selectedBooking.id)}>
                             إضافة حشود
                           </button>
+                        )}
+                        {hasPermission('attendance.scan') && (
+                          <Link
+                            to={`/admin/attendance?booking_id=${selectedBooking.id}`}
+                            className={styles.secondaryBtn}
+                            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}
+                          >
+                            لوحة الحضور
+                          </Link>
                         )}
                       </div>
                     )}

@@ -32,7 +32,6 @@ const emptyRow = () => ({
   full_name: '',
   phone: '',
   email: '',
-  entry_date: isoDate(Date.now()),
   entry_time: '18:00',
   expires_date: isoDate(Date.now() + 24 * 60 * 60 * 1000),
   expires_time: '18:00',
@@ -44,6 +43,9 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
   const fileRef = useRef(null);
   const logoRef = useRef(null);
   const photoRef = useRef(null);
+  const [invitationMessage, setInvitationMessage] = useState('');
+  const [eventDate, setEventDate] = useState(isoDate(Date.now()));
+  const [qrStartsTime, setQrStartsTime] = useState('18:00');
   const [pendingExcelFile, setPendingExcelFile] = useState(null);
   const [rows, setRows] = useState(() => [emptyRow(), emptyRow(), emptyRow()]);
   const [sendEmail, setSendEmail] = useState(false);
@@ -70,13 +72,13 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
         full_name: String(r.full_name || '').trim(),
         phone: String(r.phone || '').trim() || null,
         email: String(r.email || '').trim() || null,
-        entry_at: asDateTime(r.entry_date, r.entry_time),
+        entry_at: asDateTime(eventDate, r.entry_time),
         expires_at: asDateTime(r.expires_date, r.expires_time),
         unlimited_scans: Boolean(r.unlimited_scans),
         max_scans: r.unlimited_scans ? null : Number(r.max_scans || 1),
       }))
       .filter((p) => p.full_name || p.phone || p.email);
-  }, [rows]);
+  }, [rows, eventDate]);
 
   useEffect(() => {
     let cancelled = false;
@@ -177,6 +179,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
         const res = await adminApi.importCrowds(bookingId, pendingExcelFile, {
           send_email: sendEmail,
           send_sms: sendSms,
+          invitation_message: invitationMessage || null,
+          qr_starts_at: asDateTime(eventDate, qrStartsTime) || null,
         });
         setLastCreated(res?.data || []);
         await exportCsv();
@@ -194,6 +198,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
       const res = await adminApi.createCrowds(bookingId, peoplePayload, {
         send_email: sendEmail,
         send_sms: sendSms,
+        invitation_message: invitationMessage || null,
+        qr_starts_at: asDateTime(eventDate, qrStartsTime) || null,
       });
       setLastCreated(res?.data || []);
 
@@ -228,7 +234,6 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
         full_name: p.full_name || '',
         phone: p.phone || '',
         email: p.email || '',
-        entry_date: p.entry_date || isoDate(Date.now()),
         entry_time: p.entry_time || '18:00',
         expires_date: p.expires_date || isoDate(Date.now() + 24 * 60 * 60 * 1000),
         expires_time: p.expires_time || '18:00',
@@ -333,8 +338,25 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
               المشروع: <b>{bookingName || '—'}</b> — id: <b>{bookingId}</b>
             </p>
           </div>
-          <button type="button" className={styles.closeBtn} onClick={onClose}>إغلاق</button>
+          <div className={styles.headerActions}>
+            <button type="button" className={styles.closeBtn} onClick={onClose}>إغلاق</button>
+          </div>
         </div>
+
+        <div className={styles.dropZone} style={{ marginTop: 12 }}>
+          <p className={styles.dropTitle} style={{ marginBottom: 6 }}>رسالة الدعوة (تظهر في ملف الدعوات فوق QR)</p>
+          <input
+            className={styles.input}
+            value={invitationMessage}
+            onChange={(e) => setInvitationMessage(e.target.value)}
+            placeholder="مثال: أهلاً بك، ننتظرك في الفعالية"
+          />
+          <div className={styles.hint} style={{ marginTop: 6 }}>
+            هذه رسالة عامة للمشروع: سيتم وضعها تلقائياً لكل الدعوات التي تنشئينها الآن (وستظهر في التصدير HTML).
+          </div>
+        </div>
+
+        {/* بداية السماح بالمسح أصبحت داخل الجدول بجانب وقت الدخول */}
 
         <div className={styles.dropZone} onDragOver={(e) => e.preventDefault()} onDrop={(e) => {
           e.preventDefault();
@@ -445,6 +467,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                 <th>رقم الجوال</th>
                 <th>الإيميل</th>
                 <th>تاريخ الدخول *</th>
+                <th>بداية المسح (وقت)</th>
                 <th>وقت الدخول *</th>
                 <th>تاريخ انتهاء الباركود *</th>
                 <th>وقت انتهاء الباركود *</th>
@@ -460,7 +483,26 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                   <td><input className={styles.input} value={r.full_name} onChange={(e) => setCell(idx, 'full_name', e.target.value)} placeholder="مثال: سارة العمري" /></td>
                   <td><input className={`${styles.input} ${styles.smallInput}`} value={r.phone} onChange={(e) => setCell(idx, 'phone', e.target.value)} placeholder="05xxxxxxxx" /></td>
                   <td><input className={styles.input} value={r.email} onChange={(e) => setCell(idx, 'email', e.target.value)} placeholder="name@example.com" /></td>
-                  <td><input className={`${styles.input} ${styles.smallInput}`} type="date" value={r.entry_date} onChange={(e) => setCell(idx, 'entry_date', e.target.value)} /></td>
+                  {idx === 0 && (
+                    <>
+                      <td rowSpan={rows.length}>
+                        <input
+                          className={`${styles.input} ${styles.smallInput}`}
+                          type="date"
+                          value={eventDate}
+                          onChange={(e) => setEventDate(e.target.value)}
+                        />
+                      </td>
+                      <td rowSpan={rows.length}>
+                        <input
+                          className={`${styles.input} ${styles.smallInput}`}
+                          type="time"
+                          value={qrStartsTime}
+                          onChange={(e) => setQrStartsTime(e.target.value)}
+                        />
+                      </td>
+                    </>
+                  )}
                   <td><input className={`${styles.input} ${styles.smallInput}`} type="time" value={r.entry_time} onChange={(e) => setCell(idx, 'entry_time', e.target.value)} /></td>
                   <td><input className={`${styles.input} ${styles.smallInput}`} type="date" value={r.expires_date} onChange={(e) => setCell(idx, 'expires_date', e.target.value)} /></td>
                   <td><input className={`${styles.input} ${styles.smallInput}`} type="time" value={r.expires_time} onChange={(e) => setCell(idx, 'expires_time', e.target.value)} /></td>
@@ -491,7 +533,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                 </tr>
               ))}
               {rows.length === 0 && (
-                <tr><td colSpan={9} className={styles.muted}>لا توجد صفوف.</td></tr>
+                <tr><td colSpan={10} className={styles.muted}>لا توجد صفوف.</td></tr>
               )}
             </tbody>
           </table>

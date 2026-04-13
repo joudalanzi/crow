@@ -378,12 +378,16 @@ export const adminApi = {
       people,
       send_email: Boolean(opts.send_email),
       send_sms: Boolean(opts.send_sms),
+      invitation_message: opts.invitation_message || null,
+      qr_starts_at: opts.qr_starts_at || null,
     }),
   importCrowds: (bookingId, file, opts = {}) => {
     const fd = new FormData();
     fd.append('file', file);
     fd.append('send_email', Boolean(opts.send_email) ? '1' : '0');
     fd.append('send_sms', Boolean(opts.send_sms) ? '1' : '0');
+    if (opts.invitation_message) fd.append('invitation_message', String(opts.invitation_message));
+    if (opts.qr_starts_at) fd.append('qr_starts_at', String(opts.qr_starts_at));
     return postForm(`/admin/bookings/${bookingId}/crowds/import`, fd);
   },
   parseCrowdsExcel: (bookingId, file) => {
@@ -412,6 +416,15 @@ export const adminApi = {
     return postForm(`/admin/bookings/${bookingId}/crowds/photos`, fd);
   },
   deleteCrowdsPhoto: (bookingId, photoId) => del(`/admin/bookings/${bookingId}/crowds/photos/${photoId}`),
+
+  // Attendance
+  attendanceAttempts: (bookingId, perPage = 200) => {
+    const p = new URLSearchParams();
+    if (bookingId != null && bookingId !== '') p.set('booking_id', String(bookingId));
+    p.set('per_page', String(perPage));
+    return get(`/admin/attendance/attempts?${p.toString()}`);
+  },
+  scanInvitationAdmin: (token) => post('/admin/invitations/scan', { token, via: 'qr' }),
 };
 
 // ─── Super Admin: طابور التصعيد (employess + isSuperAdmin على المسارات) ───

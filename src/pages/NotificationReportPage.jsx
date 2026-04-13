@@ -9,6 +9,8 @@ export default function NotificationReportPage() {
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
   const [lastPage, setLastPage] = useState(1);
+  const attendanceUrl =
+    import.meta.env.VITE_ATTENDANCE_DASHBOARD_URL || 'http://127.0.0.1:8010/dashboard';
 
   useEffect(() => {
     if (!getToken()) {
@@ -52,9 +54,19 @@ export default function NotificationReportPage() {
         <p className={styles.hint}>
           يعرض صفوف التخزين لكل مستخدم (قراءة / إخفاء). يزداد السجل عند تفاعل المستخدمين مع الإشعارات.
         </p>
-        <Link to="/admin" className={styles.back}>
-          ← العودة للوحة الإدارة
-        </Link>
+        <div className={styles.actions}>
+          <Link to="/admin" className={styles.back}>
+            ← العودة للوحة الإدارة
+          </Link>
+          <a
+            className={styles.attendanceBtn}
+            href={attendanceUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            لوحة الحضور
+          </a>
+        </div>
       </header>
 
       {loading && <p className={styles.muted}>جاري التحميل…</p>}

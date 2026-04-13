@@ -6,6 +6,8 @@ import BlogPage from './pages/BlogPage';
 import AdminLogin from './pages/AdminLogin';
 import AdminDashboard from './pages/AdminDashboard';
 import NotificationReportPage from './pages/NotificationReportPage';
+import AttendanceDashboardPage from './pages/AttendanceDashboardPage';
+import AttendanceScannerPage from './pages/AttendanceScannerPage';
 
 function ProtectedDashboard({ children }) {
   const { user, ready } = useAuth();
@@ -33,6 +35,22 @@ export default function App() {
         element={
           <ProtectedDashboard>
             <NotificationReportPage />
+          </ProtectedDashboard>
+        }
+      />
+      <Route
+        path="/admin/attendance"
+        element={
+          <ProtectedDashboard>
+            <AttendanceDashboardPage />
+          </ProtectedDashboard>
+        }
+      />
+      <Route
+        path="/admin/attendance/scanner"
+        element={
+          <ProtectedDashboard>
+            <AttendanceScannerPage />
           </ProtectedDashboard>
         }
       />

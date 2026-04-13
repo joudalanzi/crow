@@ -1,4 +1,37 @@
-const BASE = '/api';
+function trimSlash(s) {
+  return String(s || '').trim().replace(/\/+$/, '');
+}
+
+/** إنتاج: رابط مطلق للـ API (مثال: https://back.example.com/api). التطوير المحلي: اتركه فارغًا ليُستخدم /api مع proxy في Vite */
+const envApi = trimSlash(import.meta.env.VITE_API_BASE_URL);
+export const API_BASE = envApi || '/api';
+
+const envStorage = trimSlash(import.meta.env.VITE_STORAGE_BASE_URL);
+function storageBaseDefault() {
+  if (!envApi || envApi === '/api') return '/storage';
+  const withoutApi = envApi.replace(/\/api$/, '');
+  return `${withoutApi}/storage`;
+}
+export const STORAGE_BASE = envStorage || storageBaseDefault();
+
+/** مسارات ملفات التخزين للعرض (صور منتجات، مرفقات) عندما يكون الـ API على دومين آخر */
+export function storagePublicUrl(path) {
+  if (path == null || typeof path !== 'string') return path || '';
+  const p = path.replace(/\\/g, '/').trim();
+  if (!p || p.startsWith('data:') || /^https?:\/\//i.test(p)) return p;
+  const base = STORAGE_BASE.replace(/\/+$/, '');
+  if (p.startsWith('/storage/')) {
+    if (base === '/storage') return p;
+    return `${base}${p.slice('/storage'.length)}`;
+  }
+  let key = p.replace(/^\/+/, '');
+  if (key.startsWith('storage/')) {
+    key = key.slice('storage/'.length);
+  }
+  return `${base}/${key}`;
+}
+
+const BASE = API_BASE;
 
 const TOKEN_KEY = 'ghuraab_token';
 

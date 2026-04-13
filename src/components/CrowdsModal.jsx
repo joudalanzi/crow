@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styles from './CrowdsModal.module.css';
-import { adminApi, getToken } from '../utils/api';
+import { adminApi, getToken, API_BASE } from '../utils/api';
 
 function isoDate(d) {
   // yyyy-mm-dd
@@ -132,7 +132,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
       setError('');
       const auth = authHeaders();
       if (!auth) throw new Error('no_auth');
-      const res = await fetch(`/api/admin/bookings/${bookingId}/crowds/export`, {
+      const res = await fetch(`${API_BASE}/admin/bookings/${bookingId}/crowds/export`, {
         headers: { Accept: 'text/csv', ...auth },
       });
       if (!res.ok) throw new Error('export_failed');
@@ -153,7 +153,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
       setError('');
       const auth = authHeaders();
       if (!auth) throw new Error('no_auth');
-      const res = await fetch(`/api/admin/bookings/${bookingId}/crowds/export-html`, {
+      const res = await fetch(`${API_BASE}/admin/bookings/${bookingId}/crowds/export-html`, {
         headers: { Accept: 'text/html', ...auth },
       });
       if (!res.ok) throw new Error('export_failed');

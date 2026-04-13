@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { loadDataFromStorage, saveDataToStorage, loadDataFromLocalStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
-import { publicApi, adminApi, supervisorApi, employeeApi, getToken } from '../utils/api';
+import { publicApi, adminApi, supervisorApi, employeeApi, getToken, storagePublicUrl } from '../utils/api';
 import { bookingStatusFromApi } from '../utils/bookingStatusBridge';
 import { useAuth } from './AuthContext';
 
@@ -76,10 +76,7 @@ function mapApiEmployee(e) {
 }
 function mapApiProduct(p) {
   const raw = p.image || '';
-  const img =
-    typeof raw === 'string' && raw
-      ? (raw.startsWith('data:') || raw.startsWith('http') || raw.startsWith('/storage/') ? raw : `/storage/${raw.replace(/^\/+/, '')}`)
-      : '';
+  const img = typeof raw === 'string' && raw ? storagePublicUrl(raw) : '';
   const qty = parseInt(String(p.quantity ?? '1'), 10);
   return {
     id: String(p.id),
@@ -138,11 +135,9 @@ export function mapApiTask(t) {
 }
 function attachmentPublicUrl(a) {
   if (a.url) return a.url;
-  const path = typeof a.path === 'string' ? a.path.replace(/\\/g, '/').replace(/^\/+/, '') : '';
+  const path = typeof a.path === 'string' ? a.path.replace(/\\/g, '/').trim() : '';
   if (!path) return a.data || '';
-  if (/^https?:\/\//i.test(path)) return path;
-  if (path.startsWith('/')) return path;
-  return `/storage/${path}`;
+  return storagePublicUrl(path);
 }
 
 export function mapApiComment(c) {

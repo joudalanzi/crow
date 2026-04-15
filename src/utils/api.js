@@ -450,6 +450,14 @@ export const adminApi = {
   },
   deleteCrowdsPhoto: (bookingId, photoId) => del(`/admin/bookings/${bookingId}/crowds/photos/${photoId}`),
 
+  crowdsSettings: (bookingId) => get(`/admin/bookings/${bookingId}/crowds/settings`),
+  updateCrowdsSettings: (bookingId, data) => patch(`/admin/bookings/${bookingId}/crowds/settings`, data || {}),
+
+  crowdsReminders: (bookingId) => get(`/admin/bookings/${bookingId}/crowds/reminders`),
+  createCrowdsReminder: (bookingId, data) => post(`/admin/bookings/${bookingId}/crowds/reminders`, data || {}),
+  crowdsReminderTargets: (bookingId, reminderId) => get(`/admin/bookings/${bookingId}/crowds/reminders/${reminderId}/targets`),
+  deleteCrowdsReminder: (bookingId, reminderId) => del(`/admin/bookings/${bookingId}/crowds/reminders/${reminderId}`),
+
   // Attendance
   attendanceAttempts: (bookingId, perPage = 200) => {
     const p = new URLSearchParams();

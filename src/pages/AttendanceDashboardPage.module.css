@@ -46,11 +46,203 @@
   font-weight: 800;
 }
 
+.intentHint {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.1);
+  color: #fde68a;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.55;
+}
+
+.projectPickerSection {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.projectPickerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.projectPickerLabel {
+  font-weight: 900;
+}
+
+.projectPickerField {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.projectPickerSelect {
+  min-width: 280px;
+  max-width: 520px;
+  width: min(520px, 100%);
+  padding: 0.55rem 0.75rem;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5e7eb;
+  font-weight: 800;
+  outline: none;
+  color-scheme: dark;
+}
+
+.projectPickerSelect:disabled {
+  opacity: 0.7;
+}
+
+.projectPickerSelect option,
+.projectPickerSelect optgroup {
+  background: #0b1220;
+  color: #e5e7eb;
+}
+
+.projectPickerSelect option:checked {
+  background: #111b2f;
+  color: #e5e7eb;
+}
+
+.projectPickerHint {
+  color: rgba(229, 231, 235, 0.65);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.projectPickerErr {
+  color: #fca5a5;
+  font-size: 12px;
+  font-weight: 900;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
   margin: 12px 0 14px;
+}
+
+.projectsSection {
+  margin: 0 0 14px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.projectsHeaderRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.projectsTitle {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 900;
+}
+
+.projectsHint {
+  margin: 0;
+  color: rgba(229, 231, 235, 0.65);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.projectsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.projectCard {
+  display: block;
+  padding: 12px 12px 11px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.projectCard:hover {
+  border-color: rgba(147, 197, 253, 0.45);
+  background: rgba(147, 197, 253, 0.08);
+}
+
+.projectMainLink {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+}
+
+.projectName {
+  font-weight: 900;
+  margin-bottom: 6px;
+  line-height: 1.25;
+}
+
+.projectMeta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: rgba(229, 231, 235, 0.7);
+  font-size: 12px;
+  font-weight: 800;
+  flex-wrap: wrap;
+}
+
+.projectDot {
+  opacity: 0.8;
+}
+
+.projectSub {
+  color: rgba(229, 231, 235, 0.62);
+  font-weight: 700;
+}
+
+.projectEmpty {
+  padding: 10px 2px 0;
+  color: rgba(229, 231, 235, 0.65);
+  font-weight: 800;
+}
+
+.projectActionsRow {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 10px;
+}
+
+.projectScanBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.45rem 0.75rem;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5e7eb;
+  text-decoration: none;
+  font-weight: 900;
+  font-size: 0.9rem;
+}
+
+.projectScanBtn:hover {
+  border-color: rgba(147, 197, 253, 0.55);
+  background: rgba(147, 197, 253, 0.14);
 }
 
 .card {
@@ -136,5 +328,20 @@
 .reason {
   color: rgba(229, 231, 235, 0.75);
   font-weight: 700;
+}
+
+@media (max-width: 980px) {
+  .projectsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .cards {
+    grid-template-columns: 1fr;
+  }
+  .projectsGrid {
+    grid-template-columns: 1fr;
+  }
 }
 

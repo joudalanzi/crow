@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useId, useMemo } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useAppData, mapApiBooking, mapApiComment, mapApiSupportRequest, mapApiTask } from '../context/AppDataContext';
 import { compressAndReadAsDataUrl } from '../utils/imageStorage';
@@ -587,6 +587,7 @@ export default function AdminDashboard() {
     hasPermission('support.handleSupervisorRequests') ||
     (hasPermission('support.notifyEmployee') && role !== 'admin');
   const [activeTab, setActiveTab] = useState('projects');
+  const [searchParams] = useSearchParams();
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [taskForm, setTaskForm] = useState(null);
   const [crowdsBookingId, setCrowdsBookingId] = useState(null);
@@ -654,6 +655,15 @@ export default function AdminDashboard() {
     }
   }, [sidebarTabIds, activeTab]);
 
+  // فتح تبويب محدد عبر /admin?tab=projects
+  useEffect(() => {
+    const tabFromUrl = searchParams.get('tab');
+    if (!tabFromUrl) return;
+    if (sidebarTabIds.includes(tabFromUrl) && tabFromUrl !== activeTab) {
+      setActiveTab(tabFromUrl);
+    }
+  }, [searchParams, sidebarTabIds, activeTab]);
+
   // تحديث الصلاحيات من الأدوار المخزّنة + جلب البيانات من API (لمن لديه صلاحية عرض الحجوزات)
   useEffect(() => {
     refreshPermissions();
@@ -697,6 +707,7 @@ export default function AdminDashboard() {
     Boolean(user?.is_admin) || user?.role === 'super_admin' || user?.role === 'admin';
 
   const canAttendance = hasPermission('attendance.scan');
+  const canCrowdsManage = hasPermission('crowds.manage');
 
   const handleNotificationOpen = async (n) => {
     if (!getToken() || n.is_read) return;
@@ -2748,6 +2759,22 @@ export default function AdminDashboard() {
                   )}
                 </span>
               </button>
+              {tab.id === 'projects' && canAttendance && (
+                <div className={styles.sidebarAttendanceLinks}>
+                  <Link to="/admin/attendance" className={styles.tab} style={{ display: 'block', textDecoration: 'none' }}>
+                    <span className={styles.tabInner}>لوحة الحضور</span>
+                  </Link>
+                  {canCrowdsManage && (
+                    <Link
+                      to="/admin/survey"
+                      className={`${styles.tab} ${styles.sidebarSurveyLink}`}
+                      style={{ display: 'block', textDecoration: 'none' }}
+                    >
+                      <span className={styles.tabInner}>استبيان</span>
+                    </Link>
+                  )}
+                </div>
+              )}
               {tab.sub && activeTab === tab.id && (
                 <div className={styles.subTabs}>
                   {tab.sub.map((sub) => (
@@ -2770,7 +2797,6 @@ export default function AdminDashboard() {
             سجل إشعارات
           </Link>
         )}
-        {/* لوحة الحضور يتم فتحها من داخل المشروع (جنب إضافة حشود) */}
         <button
           type="button"
           className={`${styles.tab} ${activeTab === 'profile' ? styles.tabActive : ''}`}
@@ -3791,15 +3817,6 @@ export default function AdminDashboard() {
                           <button type="button" className={styles.secondaryBtn} onClick={() => setCrowdsBookingId(selectedBooking.id)}>
                             إضافة حشود
                           </button>
-                        )}
-                        {hasPermission('attendance.scan') && (
-                          <Link
-                            to={`/admin/attendance?booking_id=${selectedBooking.id}`}
-                            className={styles.secondaryBtn}
-                            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}
-                          >
-                            لوحة الحضور
-                          </Link>
                         )}
                       </div>
                     )}

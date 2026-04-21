@@ -221,22 +221,54 @@ export function AuthProvider({ children }) {
     setStoredUser(updated);
   };
 
-  // إعادة تعيين كلمة السر (تُستدعى بعد التحقق من الرمز)
-  const resetPassword = async (email, newPassword) => {
+  // Password reset (server-first, with dev fallback when API is down)
+  const requestPasswordResetCode = async (email) => {
     try {
-      const data = await loadDataFromStorage();
-      const users = Array.isArray(data?.users) ? data.users : DEFAULT_USERS;
-      const idx = users.findIndex(
-        (x) =>
-          String(x.email || '').toLowerCase() === String(email).toLowerCase() ||
-          String(x.username || '').toLowerCase() === String(email).toLowerCase()
-      );
-      if (idx === -1) return false;
-      const updated = users.map((u, i) => (i === idx ? { ...u, password: newPassword } : u));
-      await saveDataToStorage({ ...data, users: updated });
+      await authApi.passwordSendCode(email);
       return true;
-    } catch (_) {
-      return false;
+    } catch (apiErr) {
+      // DEV fallback only when server is unreachable
+      if (!import.meta.env.DEV) return false;
+      if (apiErr?.status && apiErr.status !== 0) return false;
+      return true;
+    }
+  };
+
+  const verifyPasswordResetCode = async (email, code) => {
+    try {
+      const res = await authApi.passwordVerifyCode(email, code);
+      return res?.reset_token || '';
+    } catch (apiErr) {
+      if (!import.meta.env.DEV) return '';
+      if (apiErr?.status && apiErr.status !== 0) return '';
+      // dev mock (matches AdminLogin flow if API is down)
+      return '';
+    }
+  };
+
+  const resetPassword = async (email, resetToken, newPassword) => {
+    try {
+      await authApi.passwordReset(email, resetToken, newPassword);
+      return true;
+    } catch (apiErr) {
+      // DEV fallback: update local storage users if API is down
+      if (!import.meta.env.DEV) return false;
+      if (apiErr?.status && apiErr.status !== 0) return false;
+      try {
+        const data = await loadDataFromStorage();
+        const users = Array.isArray(data?.users) ? data.users : DEFAULT_USERS;
+        const idx = users.findIndex(
+          (x) =>
+            String(x.email || '').toLowerCase() === String(email).toLowerCase() ||
+            String(x.username || '').toLowerCase() === String(email).toLowerCase()
+        );
+        if (idx === -1) return false;
+        const updated = users.map((u, i) => (i === idx ? { ...u, password: newPassword } : u));
+        await saveDataToStorage({ ...data, users: updated });
+        return true;
+      } catch {
+        return false;
+      }
     }
   };
 
@@ -277,6 +309,8 @@ export function AuthProvider({ children }) {
       login,
       logout,
       refreshPermissions,
+      requestPasswordResetCode,
+      verifyPasswordResetCode,
       resetPassword,
       updateProfile,
       hasPermission,

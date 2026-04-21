@@ -128,6 +128,9 @@ async function request(method, path, body, fetchOpts = {}) {
   // لكي لا يظهر خطأ مزعج في الكونسول لكل دور لا يملك صلاحية، نعالج 403 في طلبات GET
   // بإرجاع نتيجة فارغة بدلاً من رمي استثناء، مع الإبقاء على السلوك الافتراضي لبقية الحالات.
   if (!res.ok) {
+    if (!json || (typeof json === 'object' && Object.keys(json).length === 0)) {
+      throw { status: res.status, data: { message: `فشل الطلب (HTTP ${res.status})` } };
+    }
     if (res.status === 403 && method === 'GET') {
       // توحيد الشكل: إن وُجدت data نرجعها كما هي، وإلا نرجع كائن فيه data:[]
       if (json && (Array.isArray(json) || json.data !== undefined)) {
@@ -164,12 +167,25 @@ async function requestForm(method, path, formData) {
   }
 
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw { status: res.status, data: json };
+  if (!res.ok) {
+    if (!json || (typeof json === 'object' && Object.keys(json).length === 0)) {
+      throw { status: res.status, data: { message: `فشل الطلب (HTTP ${res.status})` } };
+    }
+    throw { status: res.status, data: json };
+  }
   return json;
 }
 
 const get  = (path, fetchOpts)        => request('GET',    path, undefined, fetchOpts);
 const post = (path, body, fetchOpts)  => request('POST',   path, body, fetchOpts);
+
+/** استخراج قائمة دعوات الحشد من JSON (مصفوفة عارية أو paginator لـ Laravel { data: [...] }). */
+export function normalizeCrowdListResponse(res) {
+  if (res == null) return [];
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res.data)) return res.data;
+  return [];
+}
 const put  = (path, body, fetchOpts)  => request('PUT',    path, body, fetchOpts);
 const patch = (path, body, fetchOpts) => request('PATCH',  path, body, fetchOpts);
 const del  = (path, fetchOpts)        => request('DELETE', path, undefined, fetchOpts);
@@ -179,6 +195,10 @@ const postForm = (path, formData) => requestForm('POST', path, formData);
 export const authApi = {
   login:  (email, password) => post('/auth/unified-login', { email, password }),
   logout: ()                => post('/auth/unified-logout'),
+  passwordSendCode: (email) => post('/auth/password/send-code', { email }),
+  passwordVerifyCode: (email, code) => post('/auth/password/verify-code', { email, code }),
+  passwordReset: (email, reset_token, new_password) =>
+    post('/auth/password/reset', { email, reset_token, new_password }),
 };
 
 // ─── Public ──────────────────────────────────────────────
@@ -411,6 +431,7 @@ export const adminApi = {
       people,
       send_email: Boolean(opts.send_email),
       send_sms: Boolean(opts.send_sms),
+      email_send_at: opts.email_send_at || null,
       invitation_message: opts.invitation_message || null,
       qr_starts_at: opts.qr_starts_at || null,
     }),
@@ -419,6 +440,7 @@ export const adminApi = {
     fd.append('file', file);
     fd.append('send_email', Boolean(opts.send_email) ? '1' : '0');
     fd.append('send_sms', Boolean(opts.send_sms) ? '1' : '0');
+    if (opts.email_send_at) fd.append('email_send_at', String(opts.email_send_at));
     if (opts.invitation_message) fd.append('invitation_message', String(opts.invitation_message));
     if (opts.qr_starts_at) fd.append('qr_starts_at', String(opts.qr_starts_at));
     return postForm(`/admin/bookings/${bookingId}/crowds/import`, fd);
@@ -465,7 +487,28 @@ export const adminApi = {
     p.set('per_page', String(perPage));
     return get(`/admin/attendance/attempts?${p.toString()}`);
   },
-  scanInvitationAdmin: (token) => post('/admin/invitations/scan', { token, via: 'qr' }),
+  // backend route is POST /api/invitations/scan (not /api/admin/...)
+  // booking_id is optional; when provided server will reject QR from other bookings.
+  scanInvitationAdmin: (token, bookingId) =>
+    post('/invitations/scan', { token, via: 'qr', booking_id: bookingId != null && bookingId !== '' ? Number(bookingId) : null }),
+
+  // RSVP (public)
+  rsvpInfo: (token) => get(`/invitations/rsvp?token=${encodeURIComponent(String(token || ''))}`),
+  rsvpRespond: (token, status) => post('/invitations/rsvp', { token, status }),
+
+  // Surveys (public)
+  surveyInfo: (token) => get(`/surveys/info?token=${encodeURIComponent(String(token || ''))}`),
+  surveySubmit: (token, answers) => post('/surveys/submit', { token, answers }),
+
+  // Surveys (admin)
+  crowdsSurveys: () => get('/admin/crowds/surveys'),
+  createCrowdsSurvey: (bookingId, data) => post(`/admin/bookings/${bookingId}/crowds/surveys`, data || {}),
+  deleteCrowdsSurvey: (surveyId) => del(`/admin/crowds/surveys/${surveyId}`),
+
+  crowdsSurveyDispatches: (bookingId) => get(`/admin/bookings/${bookingId}/crowds/survey-dispatches`),
+  createCrowdsSurveyDispatch: (bookingId, data) => post(`/admin/bookings/${bookingId}/crowds/survey-dispatches`, data || {}),
+  crowdsSurveyDispatchTargets: (bookingId, dispatchId) => get(`/admin/bookings/${bookingId}/crowds/survey-dispatches/${dispatchId}/targets`),
+  deleteCrowdsSurveyDispatch: (bookingId, dispatchId) => del(`/admin/bookings/${bookingId}/crowds/survey-dispatches/${dispatchId}`),
 };
 
 // ─── Super Admin: طابور التصعيد (employess + isSuperAdmin على المسارات) ───

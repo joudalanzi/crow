@@ -105,6 +105,45 @@
   align-items: center;
 }
 
+/* بطاقات التذكير: عرض كامل لتفادي تداخل الأزرار بين البطاقات (لا تستخدم عرض الشعارات 168px) */
+.remindersGrid{
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+  width: 100%;
+  align-items: stretch;
+}
+
+.reminderCard{
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.reminderCardBody{
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reminderCardText{
+  font-size: 12px;
+  color: rgba(255,255,255,.78);
+  line-height: 1.45;
+}
+
+.reminderCardActions{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
 .logoCard{
   width: 168px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -139,6 +178,11 @@
   border-radius: 10px;
   padding: 6px 10px;
   cursor: pointer;
+}
+
+.logoDel:disabled{
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .photosTitle{
@@ -210,6 +254,21 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 10px;
   padding: 8px 10px;
+}
+
+.input:focus {
+  outline: none;
+  border-color: rgba(96, 165, 250, 0.65);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
+}
+
+select.input {
+  background: rgba(17, 24, 39, 0.92);
+}
+
+select.input option {
+  background: #0b1220;
+  color: #fff;
 }
 
 .smallInput {

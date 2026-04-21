@@ -59,6 +59,22 @@
   width: 100%;
 }
 
+.sidebarAttendanceLinks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  margin: 0.05rem 0 0.15rem;
+}
+
+.sidebarSurveyLink {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+  padding-inline-start: 1.35rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+}
+
 .tabBadge {
   display: inline-flex;
   align-items: center;

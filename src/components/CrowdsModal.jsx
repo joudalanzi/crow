@@ -1,6 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styles from './CrowdsModal.module.css';
-import { adminApi, getToken, API_BASE } from '../utils/api';
+import { adminApi, getToken, API_BASE, normalizeCrowdListResponse } from '../utils/api';
+
+function crowdInviteEmail(inv) {
+  if (!inv || typeof inv !== 'object') return '';
+  const e = inv.email ?? inv.Email;
+  return String(e || '').trim();
+}
+
+function crowdInviteHasEmail(inv) {
+  return crowdInviteEmail(inv).length > 0;
+}
 
 function isoDate(d) {
   // yyyy-mm-dd
@@ -28,6 +38,14 @@ function asDateTime(dateStr, timeStr) {
   return `${d} ${t}`;
 }
 
+function fmtDt(x) {
+  if (!x) return '—';
+  const d = new Date(x);
+  if (Number.isNaN(d.getTime())) return '—';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 const emptyRow = () => ({
   full_name: '',
   phone: '',
@@ -43,17 +61,21 @@ const emptyRow = () => ({
   max_scans: 1,
 });
 
-export default function CrowdsModal({ bookingId, bookingName, onClose }) {
+export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCrowds = false }) {
   const fileRef = useRef(null);
   const logoRef = useRef(null);
   const photoRef = useRef(null);
   const [invitationMessage, setInvitationMessage] = useState('');
+  const [invitationMessageSaved, setInvitationMessageSaved] = useState('');
   const [eventDate, setEventDate] = useState(isoDate(Date.now()));
   const [qrStartsTime, setQrStartsTime] = useState('18:00');
   const [pendingExcelFile, setPendingExcelFile] = useState(null);
   const [rows, setRows] = useState(() => [emptyRow(), emptyRow(), emptyRow()]);
-  const [sendEmail, setSendEmail] = useState(false);
-  const [sendSms, setSendSms] = useState(true);
+  const [sendEmail] = useState(true);
+  // Email-only (SMS disabled)
+  const [sendSms] = useState(false);
+  const [inviteSendDate, setInviteSendDate] = useState(isoDate(Date.now()));
+  const [inviteSendTime, setInviteSendTime] = useState(isoTime(Date.now()));
   const [busy, setBusy] = useState(false);
   const [lastCreated, setLastCreated] = useState([]);
   const [existingInvites, setExistingInvites] = useState([]);
@@ -70,6 +92,73 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
   const [companyContactEmailSaved, setCompanyContactEmailSaved] = useState('');
   const [companyAccounts, setCompanyAccounts] = useState('');
   const [companyAccountsSaved, setCompanyAccountsSaved] = useState('');
+  const [eventUrl, setEventUrl] = useState('');
+  const [eventUrlSaved, setEventUrlSaved] = useState('');
+
+  // ─── RSVP tracking (simple) ───────────────────────────────
+  const [rsvpOpen, setRsvpOpen] = useState(false);
+  const [rsvpLoading, setRsvpLoading] = useState(false);
+  const [rsvpRows, setRsvpRows] = useState([]);
+  const [rsvpSettingsOpen, setRsvpSettingsOpen] = useState(false);
+  const [rsvpEnabled, setRsvpEnabled] = useState(false);
+  const [rsvpOptions, setRsvpOptions] = useState(() => ([
+    { key: 'confirmed', label: 'سأحضر' },
+    { key: 'declined', label: 'لن أتمكن من الحضور' },
+  ]));
+  const [rsvpMessage, setRsvpMessage] = useState('مثال: يسعدنا دعوتك، تفضل بتأكيد حضورك عبر الرابط أدناه');
+  const [rsvpSaved, setRsvpSaved] = useState({ enabled: false, optionsJson: '', msg: '' });
+
+  const normalizeRsvpOptions = (raw, fallbackYes, fallbackNo) => {
+    // Accept JSON string or array; always return [{key,label}]
+    const fallback = [
+      { key: 'confirmed', label: fallbackYes || 'سأحضر' },
+      { key: 'declined', label: fallbackNo || 'لن أتمكن من الحضور' },
+    ];
+    try {
+      const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!Array.isArray(arr)) return fallback;
+      const out = arr
+        .map((x) => ({
+          key: String(x?.key || '').trim(),
+          label: String(x?.label || '').trim(),
+        }))
+        .filter((x) => x.key && x.label);
+      return out.length ? out : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
+  const rsvpCounts = useMemo(() => {
+    const rows0 = rsvpRows || [];
+    const opts = Array.isArray(rsvpOptions) ? rsvpOptions : [];
+    const norm = (v) => String(v || '').toLowerCase();
+    const keySet = new Set(opts.map((o) => norm(o?.key)).filter(Boolean));
+    const counts = {};
+    for (const o of opts) counts[norm(o?.key)] = 0;
+    let noReply = 0;
+    for (const x of rows0) {
+      const s = norm(x?.rsvp_status);
+      if (!s) {
+        noReply += 1;
+        continue;
+      }
+      if (keySet.has(s)) counts[s] = (counts[s] || 0) + 1;
+      else noReply += 1;
+    }
+    return { counts, noReply, total: rows0.length };
+  }, [rsvpRows, rsvpOptions]);
+  const rsvpCountsLabel = useMemo(() => {
+    const opts = Array.isArray(rsvpOptions) ? rsvpOptions : [];
+    const parts = opts.map((o) => {
+      const k = String(o?.key || '').toLowerCase();
+      const label = String(o?.label || '').trim() || k;
+      const n = rsvpCounts?.counts?.[k] ?? 0;
+      return `${label}: ${n}`;
+    });
+    parts.push(`ما رد: ${rsvpCounts.noReply ?? 0}`);
+    return parts.join(' — ');
+  }, [rsvpCounts, rsvpOptions]);
 
   // ─── Reminders ───────────────────────────────────────────
   const [reminders, setReminders] = useState([]);
@@ -78,7 +167,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
   const [reminderTargetsModalId, setReminderTargetsModalId] = useState(null);
   const [reminderTargetsSearch, setReminderTargetsSearch] = useState('');
   const [remSendDate, setRemSendDate] = useState(isoDate(Date.now()));
-  const [remSendTime, setRemSendTime] = useState('18:00');
+  const [remSendTime, setRemSendTime] = useState(isoTime(Date.now()));
   const [remSubject, setRemSubject] = useState('تذكير بالدعوة');
   const [remMessage, setRemMessage] = useState('');
   const [remAudience, setRemAudience] = useState('all_with_email'); // all_with_email | selected
@@ -86,6 +175,28 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
   const [remCreateWithInvites, setRemCreateWithInvites] = useState(false);
   const [remEnabledForBatch, setRemEnabledForBatch] = useState(false);
   const rowsTableRef = useRef(null);
+
+  // ─── Surveys (استبيانات) ─────────────────────────────────
+  const [surveyOpen, setSurveyOpen] = useState(() => Boolean(minimalCrowds));
+  const [surveys, setSurveys] = useState([]);
+  const [surveyDispatches, setSurveyDispatches] = useState([]);
+  const [surveyTitle, setSurveyTitle] = useState('');
+  const [surveyIntro, setSurveyIntro] = useState('');
+  const [surveyQuestions, setSurveyQuestions] = useState(() => ([
+    { type: 'multiple_choice', prompt: 'سؤال 1', required: true, options: [{ label: 'نعم' }, { label: 'لا' }] },
+  ]));
+  const [surveySendDate, setSurveySendDate] = useState(isoDate(Date.now()));
+  const [surveySendTime, setSurveySendTime] = useState('18:00');
+  const [surveySubject, setSurveySubject] = useState('استبيان');
+  const [surveyMessage, setSurveyMessage] = useState('');
+  const [surveyAudience, setSurveyAudience] = useState('all_with_email'); // all_with_email | selected
+  const [surveySelectedIds, setSurveySelectedIds] = useState(() => new Set());
+  const [surveySelectedSurveyId, setSurveySelectedSurveyId] = useState(null);
+  const [surveyTargetsByDispatchId, setSurveyTargetsByDispatchId] = useState(() => ({}));
+  const [surveyTargetsModalId, setSurveyTargetsModalId] = useState(null);
+  const [surveyTargetsSearch, setSurveyTargetsSearch] = useState('');
+  const [surveyTargetsLoading, setSurveyTargetsLoading] = useState(() => new Set());
+  const [surveyPreviewId, setSurveyPreviewId] = useState(null);
 
   // ─── Bulk apply (copy field to all rows) ─────────────────
   const [bulkApplyPrompt, setBulkApplyPrompt] = useState(null); // { key, value, label }
@@ -124,7 +235,11 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
         const label = String(res?.invitation_contact_label || 'للتواصل');
         const email = String(res?.invitation_contact_email || '');
         const accounts = String(res?.invitation_contact_accounts || '');
+        const evUrl = String(res?.invitation_event_url || '');
+        const invMsg = String(res?.invitation_message || '');
         if (!cancelled) {
+          setInvitationMessage(invMsg);
+          setInvitationMessageSaved(invMsg);
           setCompanyPhone(v);
           setCompanyPhoneSaved(v);
           setCompanyContactLabel(label);
@@ -133,9 +248,23 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
           setCompanyContactEmailSaved(email);
           setCompanyAccounts(accounts);
           setCompanyAccountsSaved(accounts);
+          setEventUrl(evUrl);
+          setEventUrlSaved(evUrl);
+
+          const enabled = Boolean(res?.invitation_rsvp_enabled);
+          const msg = String(res?.invitation_rsvp_message || 'مثال: يسعدنا دعوتك، تفضل بتأكيد حضورك عبر الرابط أدناه');
+          const yes = String(res?.invitation_rsvp_yes_label || 'سأحضر');
+          const no = String(res?.invitation_rsvp_no_label || 'لن أتمكن من الحضور');
+          const opts = normalizeRsvpOptions(res?.invitation_rsvp_options, yes, no);
+          setRsvpEnabled(enabled);
+          setRsvpOptions(opts);
+          setRsvpMessage(msg);
+          setRsvpSaved({ enabled, optionsJson: JSON.stringify(opts), msg });
         }
       } catch {
         if (!cancelled) {
+          setInvitationMessage('');
+          setInvitationMessageSaved('');
           setCompanyPhone('');
           setCompanyPhoneSaved('');
           setCompanyContactLabel('للتواصل');
@@ -144,11 +273,36 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
           setCompanyContactEmailSaved('');
           setCompanyAccounts('');
           setCompanyAccountsSaved('');
+          setEventUrl('');
+          setEventUrlSaved('');
+
+          setRsvpEnabled(false);
+          setRsvpOptions([
+            { key: 'confirmed', label: 'سأحضر' },
+            { key: 'declined', label: 'لن أتمكن من الحضور' },
+          ]);
+          setRsvpMessage('مثال: يسعدنا دعوتك، تفضل بتأكيد حضورك عبر الرابط أدناه');
+          setRsvpSaved({ enabled: false, optionsJson: JSON.stringify([{ key: 'confirmed', label: 'سأحضر' }, { key: 'declined', label: 'لن أتمكن من الحضور' }]), msg: 'مثال: يسعدنا دعوتك، تفضل بتأكيد حضورك عبر الرابط أدناه' });
         }
       }
     })();
     return () => { cancelled = true; };
   }, [bookingId]);
+
+  const openRsvp = async () => {
+    setRsvpOpen(true);
+    setRsvpLoading(true);
+    setError('');
+    try {
+      const res = await adminApi.crowdsList(bookingId, 1, 5000);
+      setRsvpRows(normalizeCrowdListResponse(res));
+    } catch (e) {
+      setRsvpRows([]);
+      setError(e?.data?.message || 'تعذر تحميل ردود RSVP.');
+    } finally {
+      setRsvpLoading(false);
+    }
+  };
 
   const refreshReminders = async () => {
     const res = await adminApi.crowdsReminders(bookingId);
@@ -168,6 +322,30 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
     return () => { cancelled = true; };
   }, [bookingId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [s, d] = await Promise.all([
+          adminApi.crowdsSurveys(),
+          adminApi.crowdsSurveyDispatches(bookingId),
+        ]);
+        if (!cancelled) {
+          setSurveys(s?.data || []);
+          setSurveyDispatches(d?.data || []);
+          const first = Array.isArray(s?.data) && s.data.length ? Number(s.data[0].id) : null;
+          setSurveySelectedSurveyId((prev) => (prev != null ? prev : first));
+        }
+      } catch {
+        if (!cancelled) {
+          setSurveys([]);
+          setSurveyDispatches([]);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [bookingId]);
+
   const toggleSelectedInvite = (id) => {
     const n = Number(id);
     if (!Number.isFinite(n)) return;
@@ -181,7 +359,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
 
   const selectAllInvitesWithEmail = () => {
     const ids = (existingInvites || [])
-      .filter((x) => x && x.email)
+      .filter((x) => x && crowdInviteHasEmail(x))
       .map((x) => Number(x.id))
       .filter((x) => Number.isFinite(x));
     setRemSelectedIds(new Set(ids));
@@ -235,6 +413,14 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
 
   const deleteReminder = async (id) => {
     if (!id) return;
+    const row = (reminders || []).find((x) => Number(x?.id) === Number(id));
+    const alreadySent = !!row?.sent_at;
+    const ok = window.confirm(
+      alreadySent
+        ? 'هذا التذكير أُرسل بالفعل. الحذف يزيل السجل من القائمة فقط ولا يُلغي الرسائل التي وصلت للبريد. هل تريد المتابعة؟'
+        : 'حذف هذا التذكير من الجدولة؟'
+    );
+    if (!ok) return;
     setBusy(true);
     setError('');
     try {
@@ -275,6 +461,179 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
     setReminderTargetsSearch('');
   };
 
+  const refreshSurveys = async () => {
+    const res = await adminApi.crowdsSurveys();
+    const list = res?.data || [];
+    setSurveys(list);
+    return list;
+  };
+
+  const refreshSurveyDispatches = async () => {
+    const res = await adminApi.crowdsSurveyDispatches(bookingId);
+    const list = res?.data || [];
+    setSurveyDispatches(list);
+    return list;
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!surveyOpen) return () => {};
+    (async () => {
+      try {
+        const [s] = await Promise.all([
+          refreshSurveys(),
+          refreshSurveyDispatches(),
+        ]);
+        if (cancelled) return;
+        const first = Array.isArray(s) && s.length ? Number(s[0].id) : null;
+        setSurveySelectedSurveyId((prev) => (prev != null ? prev : first));
+      } catch {
+        // ignore
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [surveyOpen]);
+
+  const toggleSelectedInviteForSurvey = (id) => {
+    const n = Number(id);
+    if (!Number.isFinite(n)) return;
+    setSurveySelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(n)) next.delete(n);
+      else next.add(n);
+      return next;
+    });
+  };
+
+  const surveySelectAllInvitesWithEmail = () => {
+    const ids = (existingInvites || [])
+      .filter((x) => x && crowdInviteHasEmail(x))
+      .map((x) => Number(x.id))
+      .filter((x) => Number.isFinite(x));
+    setSurveySelectedIds(new Set(ids));
+  };
+
+  const surveyClearSelectedInvites = () => setSurveySelectedIds(new Set());
+
+  const createSurvey = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const payload = {
+        title: String(surveyTitle || '').trim() || 'استبيان',
+        intro: String(surveyIntro || '').trim() || null,
+        questions: (surveyQuestions || [])
+          .map((q) => ({
+            type: String(q?.type || 'multiple_choice'),
+            prompt: String(q?.prompt || '').trim(),
+            required: Boolean(q?.required),
+            options: Array.isArray(q?.options)
+              ? q.options.map((o) => ({ label: String(o?.label || '').trim() })).filter((o) => o.label)
+              : [],
+          }))
+          .filter((q) => q.prompt),
+      };
+      if ((payload.questions || []).length < 1) {
+        setError('أضف سؤالاً واحداً على الأقل.');
+        return;
+      }
+      const res = await adminApi.createCrowdsSurvey(bookingId, payload);
+      const createdId = Number(res?.id || 0) || null;
+      const list = await refreshSurveys();
+      // select newly created survey if possible, otherwise fall back to first
+      const exists = createdId != null && Array.isArray(list) && list.some((x) => Number(x?.id) === createdId);
+      const first = Array.isArray(list) && list.length ? Number(list[0].id) : null;
+      setSurveySelectedSurveyId(exists ? createdId : first);
+      setSurveyTitle('');
+      setSurveyIntro('');
+      setSurveyQuestions([{ type: 'multiple_choice', prompt: 'سؤال 1', required: true, options: [{ label: 'نعم' }, { label: 'لا' }] }]);
+    } catch (e) {
+      setError(e?.data?.message || 'فشل إنشاء الاستبيان.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createSurveyDispatch = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const sendAt = asDateTime(surveySendDate, surveySendTime);
+      const payload = {
+        survey_id: Number(surveySelectedSurveyId),
+        send_at: sendAt,
+        subject: String(surveySubject || '').trim() || null,
+        message: String(surveyMessage || '').trim() || null,
+        audience: surveyAudience,
+        invitation_ids: surveyAudience === 'selected' ? Array.from(surveySelectedIds) : undefined,
+      };
+      await adminApi.createCrowdsSurveyDispatch(bookingId, payload);
+      await refreshSurveyDispatches();
+      if (surveyAudience === 'selected') surveyClearSelectedInvites();
+    } catch (e) {
+      setError(e?.data?.message || 'فشل جدولة إرسال الاستبيان.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openSurveyTargets = async (dispatchId) => {
+    const id = Number(dispatchId);
+    if (!Number.isFinite(id)) return;
+    setSurveyTargetsModalId(id);
+    if (surveyTargetsByDispatchId[id]) return;
+    setSurveyTargetsLoading((prev) => new Set(prev).add(id));
+    try {
+      const res = await adminApi.crowdsSurveyDispatchTargets(bookingId, id);
+      setSurveyTargetsByDispatchId((prev) => ({ ...prev, [id]: res?.data || [] }));
+    } catch (e) {
+      setError(e?.data?.message || 'فشل جلب المستهدفين.');
+    } finally {
+      setSurveyTargetsLoading((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  const closeSurveyTargets = () => {
+    setSurveyTargetsModalId(null);
+    setSurveyTargetsSearch('');
+  };
+
+  const deleteSurveyDispatch = async (id) => {
+    if (!id) return;
+    setBusy(true);
+    setError('');
+    try {
+      await adminApi.deleteCrowdsSurveyDispatch(bookingId, id);
+      await refreshSurveyDispatches();
+    } catch (e) {
+      setError(e?.data?.message || 'فشل حذف الإرسال.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteSurvey = async (id) => {
+    if (!id) return;
+    setBusy(true);
+    setError('');
+    try {
+      await adminApi.deleteCrowdsSurvey(id);
+      const list = await refreshSurveys();
+      if (Number(surveySelectedSurveyId) === Number(id)) {
+        const first = Array.isArray(list) && list.length ? Number(list[0].id) : null;
+        setSurveySelectedSurveyId(first);
+      }
+    } catch (e) {
+      setError(e?.data?.message || 'فشل حذف الاستبيان.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const statusLabel = (s) => {
     const v = String(s || '').toLowerCase();
     if (v === 'sent') return 'تم الإرسال';
@@ -298,11 +657,15 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
         invitation_contact_value: companyPhone.trim() || null,
         invitation_contact_email: companyContactEmail.trim() || null,
         invitation_contact_accounts: companyAccounts.trim() || null,
+        invitation_event_url: eventUrl.trim() || null,
+        invitation_message: invitationMessage.trim() || null,
       });
       const v = String(res?.invitation_contact_value || res?.invitation_company_phone || '');
       const label = String(res?.invitation_contact_label || 'للتواصل');
       const email = String(res?.invitation_contact_email || '');
       const accounts = String(res?.invitation_contact_accounts || '');
+      const evUrl = String(res?.invitation_event_url || '');
+      const invMsg = String(res?.invitation_message || '');
       setCompanyPhone(v);
       setCompanyPhoneSaved(v);
       setCompanyContactLabel(label);
@@ -311,6 +674,10 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
       setCompanyContactEmailSaved(email);
       setCompanyAccounts(accounts);
       setCompanyAccountsSaved(accounts);
+      setEventUrl(evUrl);
+      setEventUrlSaved(evUrl);
+      setInvitationMessage(invMsg);
+      setInvitationMessageSaved(invMsg);
     } catch (e) {
       const msg = e?.data?.message || 'فشل حفظ رقم الشركة.';
       const errs = e?.data?.errors;
@@ -322,6 +689,45 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
       } else {
         setError(msg);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveRsvpSettings = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const cleaned = (Array.isArray(rsvpOptions) ? rsvpOptions : [])
+        .map((x) => ({
+          key: String(x?.key || '').trim(),
+          label: String(x?.label || '').trim(),
+        }))
+        .filter((x) => x.key && x.label);
+      if (cleaned.length < 2) {
+        setError('أضف خيارين على الأقل للرد.');
+        return;
+      }
+      const res = await adminApi.updateCrowdsSettings(bookingId, {
+        invitation_rsvp_enabled: Boolean(rsvpEnabled),
+        // Backward compatibility: keep yes/no in sync with first 2 options
+        invitation_rsvp_yes_label: String(cleaned?.[0]?.label || '').trim() || 'سأحضر',
+        invitation_rsvp_no_label: String(cleaned?.[1]?.label || '').trim() || 'لن أتمكن من الحضور',
+        invitation_rsvp_message: String(rsvpMessage || '').trim() || null,
+        invitation_rsvp_options: JSON.stringify(cleaned),
+      });
+      const enabled = Boolean(res?.invitation_rsvp_enabled);
+      const msg = String(res?.invitation_rsvp_message || '');
+      const yes = String(res?.invitation_rsvp_yes_label || 'سأحضر');
+      const no = String(res?.invitation_rsvp_no_label || 'لن أتمكن من الحضور');
+      const opts = normalizeRsvpOptions(res?.invitation_rsvp_options, yes, no);
+      setRsvpEnabled(enabled);
+      setRsvpOptions(opts);
+      setRsvpMessage(msg || rsvpMessage);
+      setRsvpSaved({ enabled, optionsJson: JSON.stringify(opts), msg: msg || '' });
+      setRsvpSettingsOpen(false);
+    } catch (e) {
+      setError(e?.data?.message || 'فشل حفظ إعدادات RSVP.');
     } finally {
       setBusy(false);
     }
@@ -357,14 +763,39 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
     let cancelled = false;
     (async () => {
       try {
-        const res = await adminApi.crowdsList(bookingId, 1, 500);
-        const list = Array.isArray(res?.data) ? res.data : [];
+        const res = await adminApi.crowdsList(bookingId, 1, 5000);
+        const list = normalizeCrowdListResponse(res);
         if (!cancelled) setExistingInvites(list);
       } catch {
         if (!cancelled) setExistingInvites([]);
       }
     })();
     return () => { cancelled = true; };
+  }, [bookingId]);
+
+  useEffect(() => {
+    if (!surveyOpen) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await adminApi.crowdsList(bookingId, 1, 5000);
+        const list = normalizeCrowdListResponse(res);
+        if (!cancelled) setExistingInvites(list);
+      } catch {
+        if (!cancelled) setExistingInvites([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [surveyOpen, bookingId]);
+
+  const refreshExistingInvites = useCallback(async () => {
+    if (!bookingId) return;
+    try {
+      const res = await adminApi.crowdsList(bookingId, 1, 5000);
+      setExistingInvites(normalizeCrowdListResponse(res));
+    } catch {
+      /* ignore */
+    }
   }, [bookingId]);
 
   const addRow = () => setRows((prev) => [...prev, emptyRow()]);
@@ -443,7 +874,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
       if (pendingExcelFile) {
         const res = await adminApi.importCrowds(bookingId, pendingExcelFile, {
           send_email: sendEmail,
-          send_sms: sendSms,
+        send_sms: false,
+        email_send_at: sendEmail ? (asDateTime(inviteSendDate, inviteSendTime) || null) : null,
           invitation_message: invitationMessage || null,
           qr_starts_at: asDateTime(eventDate, qrStartsTime) || null,
         });
@@ -462,7 +894,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
 
           const ids = (created || [])
             .filter((x, i) => selectedMask[i])
-            .filter((x) => x && x.email)
+            .filter((x) => x && crowdInviteHasEmail(x))
             .map((x) => Number(x.id))
             .filter((x) => Number.isFinite(x));
           if (ids.length) {
@@ -490,7 +922,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
       }
       const res = await adminApi.createCrowds(bookingId, peoplePayload, {
         send_email: sendEmail,
-        send_sms: sendSms,
+        send_sms: false,
+        email_send_at: sendEmail ? (asDateTime(inviteSendDate, inviteSendTime) || null) : null,
         invitation_message: invitationMessage || null,
         qr_starts_at: asDateTime(eventDate, qrStartsTime) || null,
       });
@@ -508,7 +941,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
 
         const ids = (created || [])
           .filter((x, i) => selectedMask[i])
-          .filter((x) => x && x.email)
+          .filter((x) => x && crowdInviteHasEmail(x))
           .map((x) => Number(x.id))
           .filter((x) => Number.isFinite(x));
         if (ids.length) {
@@ -674,6 +1107,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
   return (
     <div className={styles.overlay} role="dialog" aria-modal="true" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
       <div className={styles.modal} dir="rtl">
+        <div style={minimalCrowds && surveyOpen ? { display: 'none' } : undefined} aria-hidden={minimalCrowds && surveyOpen ? true : undefined}>
         <div className={styles.header}>
           <div>
             <h3 className={styles.title}>إضافة حشود</h3>
@@ -687,7 +1121,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
         </div>
 
         <div className={styles.dropZone} style={{ marginTop: 12 }}>
-          <p className={styles.dropTitle} style={{ marginBottom: 6 }}>رسالة الدعوة (تظهر في ملف الدعوات فوق QR)</p>
+          <p className={styles.dropTitle} style={{ marginBottom: 6 }}>رسالة الدعوة (تظهر في الإيميل وملف التصدير بدل اسم المشروع، وفي التصدير فوق QR)</p>
           <input
             className={styles.input}
             value={invitationMessage}
@@ -715,7 +1149,9 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
               {(companyPhoneSaved !== String(companyPhone || '') ||
                 companyContactLabelSaved !== String(companyContactLabel || '') ||
                 companyContactEmailSaved !== String(companyContactEmail || '') ||
-                companyAccountsSaved !== String(companyAccounts || '')
+                companyAccountsSaved !== String(companyAccounts || '') ||
+                eventUrlSaved !== String(eventUrl || '') ||
+                invitationMessageSaved !== String(invitationMessage || '')
               ) && (
                 <div className={styles.hint} style={{ marginTop: 6 }}>
                   يوجد تغييرات غير محفوظة.
@@ -732,12 +1168,28 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                     companyPhoneSaved === String(companyPhone || '') &&
                     companyContactLabelSaved === String(companyContactLabel || '') &&
                     companyContactEmailSaved === String(companyContactEmail || '') &&
-                    companyAccountsSaved === String(companyAccounts || '')
+                    companyAccountsSaved === String(companyAccounts || '') &&
+                    eventUrlSaved === String(eventUrl || '') &&
+                    invitationMessageSaved === String(invitationMessage || '')
                   )
                 }
               >
                 حفظ بيانات التواصل
               </button>
+            </div>
+          </div>
+          <div className={styles.row} style={{ marginTop: 10 }}>
+            <div style={{ flex: 1 }}>
+              <p className={styles.dropTitle} style={{ marginBottom: 6 }}>رابط موقع الفعالية (اختياري) — يظهر فوق الباركود في الإيميل</p>
+              <input
+                className={styles.input}
+                value={eventUrl}
+                onChange={(e) => setEventUrl(e.target.value)}
+                placeholder="https://example.com"
+                disabled={busy}
+                dir="ltr"
+                style={{ textAlign: 'left' }}
+              />
             </div>
           </div>
           <div className={styles.row} style={{ marginTop: 10 }}>
@@ -787,9 +1239,17 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
             <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={exportHtml} disabled={busy}>
               تحميل الدعوات (HTML)
             </button>
+            <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setRsvpSettingsOpen(true)} disabled={busy}>
+              تأكيد دعوة
+            </button>
+            <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={openRsvp} disabled={busy}>
+              متابعة الردود (RSVP)
+            </button>
+            <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setSurveyOpen(true)} disabled={busy}>
+              استبيان
+            </button>
             <div className={styles.checkboxes}>
-              <label><input type="checkbox" checked={sendSms} onChange={(e) => setSendSms(e.target.checked)} /> رسالة نصية (SMS)</label>
-              <label><input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} /> إيميل</label>
+              <div className={styles.muted} style={{ marginTop: 0 }}>الإرسال يتم عبر الإيميل فقط</div>
             </div>
             <input
               ref={fileRef}
@@ -798,6 +1258,33 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
               style={{ display: 'none' }}
               onChange={onPickFile}
             />
+          </div>
+          <div className={styles.row} style={{ marginTop: 10, justifyContent: 'space-between', alignItems: 'flex-end' }}>
+            <div className={styles.muted} style={{ marginTop: 0 }}>
+              تاريخ/وقت إرسال الدعوة (عند تفعيل الإيميل)
+            </div>
+            <div className={styles.row} style={{ marginTop: 0 }}>
+              <div>
+                <div className={styles.hint} style={{ marginTop: 0 }}>تاريخ الإرسال</div>
+                <input
+                  className={`${styles.input} ${styles.smallInput}`}
+                  type="date"
+                  value={inviteSendDate}
+                  onChange={(e) => setInviteSendDate(e.target.value)}
+                  disabled={busy || !sendEmail}
+                />
+              </div>
+              <div>
+                <div className={styles.hint} style={{ marginTop: 0 }}>وقت الإرسال</div>
+                <input
+                  className={`${styles.input} ${styles.smallInput}`}
+                  type="time"
+                  value={inviteSendTime}
+                  onChange={(e) => setInviteSendTime(e.target.value)}
+                  disabled={busy || !sendEmail}
+                />
+              </div>
+            </div>
           </div>
         </div>
 
@@ -913,6 +1400,21 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                   onChange={(e) => setRemSendTime(e.target.value)}
                   disabled={busy}
                 />
+                <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.btnSecondary}`}
+                    disabled={busy}
+                    onClick={() => {
+                      const now = Date.now();
+                      setRemSendDate(isoDate(now));
+                      setRemSendTime(isoTime(now));
+                    }}
+                    title="تعيين وقت الإرسال للآن"
+                  >
+                    إرسال الآن
+                  </button>
+                </div>
               </div>
               <div style={{ flex: 1 }}>
                 <div className={styles.hint} style={{ marginTop: 0 }}>العنوان (Subject)</div>
@@ -973,11 +1475,11 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
             {Array.isArray(reminders) && reminders.length > 0 && (
               <div style={{ marginTop: 10 }}>
                 <div className={styles.hint} style={{ marginTop: 0 }}>التذكيرات</div>
-                <div className={styles.logosGrid}>
+                <div className={styles.remindersGrid}>
                   {reminders.map((r) => (
-                    <div key={r.id} className={styles.logoCard}>
-                      <div className={styles.logoMeta} style={{ alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
-                        <span style={{ flex: '1 1 380px', minWidth: 260 }}>
+                    <div key={r.id} className={styles.reminderCard}>
+                      <div className={styles.reminderCardBody}>
+                        <div className={styles.reminderCardText}>
                           <b>{r.subject || 'تذكير'}</b>
                           <div className={styles.muted}>
                             وقت الإرسال: {r.send_at ? String(r.send_at).replace('T', ' ').replace('Z', '') : '—'}
@@ -990,8 +1492,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                               تم الإرسال: {String(r.sent_at).replace('T', ' ').replace('Z', '')} — نجاح: {r.sent_count ?? 0} — فشل: {r.fail_count ?? 0}
                             </div>
                           )}
-                        </span>
-                        <div style={{ display: 'flex', gap: 8, flex: '0 0 auto', alignSelf: 'flex-start', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        </div>
+                        <div className={styles.reminderCardActions}>
                           <button
                             type="button"
                             className={`${styles.btn} ${styles.btnSecondary}`}
@@ -1000,7 +1502,13 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                           >
                             عرض المستهدفين
                           </button>
-                          <button type="button" className={styles.logoDel} onClick={() => deleteReminder(r.id)} disabled={busy || !!r.sent_at}>
+                          <button
+                            type="button"
+                            className={styles.logoDel}
+                            onClick={() => deleteReminder(r.id)}
+                            disabled={busy}
+                            title={r.sent_at ? 'حذف السجل من القائمة (البريد المرسل لا يُلغى)' : 'حذف التذكير'}
+                          >
                             حذف
                           </button>
                         </div>
@@ -1353,6 +1861,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                   <th>الاسم</th>
                   <th>الجوال</th>
                   <th>الإيميل</th>
+                  <th>تاريخ إرسال الإيميل</th>
+                  <th>تاريخ إرسال SMS</th>
                   <th>عدد المسح</th>
                   <th>التوكن (Barcode)</th>
                 </tr>
@@ -1363,6 +1873,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                     <td>{x.full_name}</td>
                     <td>{x.phone || '—'}</td>
                     <td>{x.email || '—'}</td>
+                    <td>{fmtDt(x.sent_email_at)}</td>
+                    <td>{fmtDt(x.sent_sms_at)}</td>
                     <td>{x.unlimited_scans ? 'مفتوح' : (x.max_scans ?? 1)}</td>
                     <td style={{ fontFamily: 'monospace' }}>{x.token}</td>
                   </tr>
@@ -1381,6 +1893,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                   <th>الاسم</th>
                   <th>الجوال</th>
                   <th>الإيميل</th>
+                  <th>تاريخ إرسال الإيميل</th>
+                  <th>تاريخ إرسال SMS</th>
                   <th>عدد المسح</th>
                   <th>المسح الحالي</th>
                   <th>التوكن (Barcode)</th>
@@ -1400,15 +1914,17 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                           type="checkbox"
                           checked={remSelectedIds.has(Number(x.id))}
                           onChange={() => toggleSelectedInvite(x.id)}
-                          disabled={busy || !x.email}
-                          title={x.email ? 'إدراج في التذكير' : 'لا يوجد إيميل'}
+                          disabled={busy || !crowdInviteHasEmail(x)}
+                          title={crowdInviteHasEmail(x) ? 'إدراج في التذكير' : 'لا يوجد إيميل'}
                           style={{ transform: 'scale(1.25)' }}
                         />
                       </td>
                     )}
                     <td>{x.full_name}</td>
                     <td>{x.phone || '—'}</td>
-                    <td>{x.email || '—'}</td>
+                    <td>{crowdInviteEmail(x) || '—'}</td>
+                    <td>{fmtDt(x.sent_email_at)}</td>
+                    <td>{fmtDt(x.sent_sms_at)}</td>
                     <td>{x.unlimited_scans ? 'مفتوح' : (x.max_scans ?? 1)}</td>
                     <td>{x.scan_count ?? 0}</td>
                     <td style={{ fontFamily: 'monospace' }}>{x.token}</td>
@@ -1421,6 +1937,740 @@ export default function CrowdsModal({ bookingId, bookingName, onClose }) {
                 علّم على الأشخاص هنا. الصف المحدد يتلوّن بالأزرق.
               </div>
             )}
+          </div>
+        )}
+
+        {rsvpOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setRsvpOpen(false);
+            }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0,0,0,0.32)',
+              backdropFilter: 'blur(6px)',
+              WebkitBackdropFilter: 'blur(6px)',
+              zIndex: 10001,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
+            }}
+          >
+            <div
+              className={styles.dropZone}
+              style={{
+                width: 'min(980px, 96vw)',
+                maxHeight: '86vh',
+                overflow: 'auto',
+                margin: 0,
+                background: 'rgba(17, 24, 39, 0.92)',
+                border: '1px solid rgba(255,255,255,0.14)',
+                boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
+              }}
+            >
+              <div className={styles.row} style={{ marginTop: 0, justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ fontWeight: 900 }}>ردود تأكيد الحضور (RSVP)</div>
+                  <div className={styles.muted} style={{ marginTop: 4 }}>
+                    {rsvpCountsLabel}
+                  </div>
+                </div>
+                <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setRsvpOpen(false)}>
+                  إغلاق
+                </button>
+              </div>
+
+              {rsvpLoading ? (
+                <div className={styles.muted} style={{ marginTop: 12 }}>جاري التحميل…</div>
+              ) : (
+                <div className={styles.tableWrap} style={{ marginTop: 12 }}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>الاسم</th>
+                        <th>الإيميل</th>
+                        <th>رقم الجوال</th>
+                        <th>حالة RSVP</th>
+                        <th>وقت الرد</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rsvpRows.length === 0 ? (
+                        <tr><td colSpan={6} className={styles.muted}>لا توجد بيانات.</td></tr>
+                      ) : (
+                        rsvpRows.map((x, i) => {
+                          const s = String(x?.rsvp_status || '').toLowerCase();
+                          const opts = Array.isArray(rsvpOptions) ? rsvpOptions : [];
+                          const found = opts.find((o) => String(o?.key || '').toLowerCase() === s);
+                          const label = found?.label || (s ? s : 'ما رد');
+                          return (
+                            <tr key={x.id || x.token || i}>
+                              <td>{x.id ?? '—'}</td>
+                              <td>{x.full_name || '—'}</td>
+                              <td>{x.email || '—'}</td>
+                              <td>{x.phone || '—'}</td>
+                              <td>{label}</td>
+                              <td>{x.rsvp_responded_at ? String(x.rsvp_responded_at).replace('T', ' ').replace('Z', '') : '—'}</td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {rsvpSettingsOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setRsvpSettingsOpen(false);
+            }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0,0,0,0.32)',
+              backdropFilter: 'blur(6px)',
+              WebkitBackdropFilter: 'blur(6px)',
+              zIndex: 10002,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
+            }}
+          >
+            <div
+              className={styles.dropZone}
+              style={{
+                width: 'min(980px, 96vw)',
+                maxHeight: '86vh',
+                overflow: 'auto',
+                margin: 0,
+                background: 'rgba(17, 24, 39, 0.92)',
+                border: '1px solid rgba(255,255,255,0.14)',
+                boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
+              }}
+            >
+              <div className={styles.row} style={{ marginTop: 0, justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ fontWeight: 900 }}>تأكيد الحضور (RSVP)</div>
+                  <div className={styles.muted} style={{ marginTop: 4 }}>
+                    سيتم وضع رابط RSVP داخل الإيميل عند تفعيل الخيار وحفظه.
+                  </div>
+                </div>
+                <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setRsvpSettingsOpen(false)} disabled={busy}>
+                  إغلاق
+                </button>
+              </div>
+
+              <div className={styles.row} style={{ marginTop: 12, justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ fontWeight: 800 }}>تفعيل رابط RSVP مع الدعوات</div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                  <input type="checkbox" checked={Boolean(rsvpEnabled)} onChange={(e) => setRsvpEnabled(e.target.checked)} disabled={busy} />
+                </label>
+              </div>
+
+              <div className={styles.row} style={{ marginTop: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <div className={styles.hint} style={{ marginTop: 0 }}>خيارات الرد المتاحة للمدعو</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
+                    {(Array.isArray(rsvpOptions) ? rsvpOptions : []).map((opt, idx) => (
+                      <div key={opt.key || idx} className={styles.row} style={{ marginTop: 0, alignItems: 'center' }}>
+                        <input
+                          className={styles.input}
+                          value={String(opt?.label || '')}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setRsvpOptions((prev) => (prev || []).map((x, i) => (i === idx ? { ...x, label: v } : x)));
+                          }}
+                          placeholder={idx === 0 ? 'مثال: سأحضر' : 'مثال: لن أتمكن من الحضور'}
+                          disabled={busy}
+                        />
+                        <div className={styles.muted} style={{ minWidth: 120, textAlign: 'left' }}>
+                          key: <b>{String(opt?.key || '')}</b>
+                        </div>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnSecondary}`}
+                          disabled={busy || (Array.isArray(rsvpOptions) ? rsvpOptions.length : 0) <= 2}
+                          onClick={() => setRsvpOptions((prev) => (prev || []).filter((_, i) => i !== idx))}
+                          title="حذف الخيار"
+                        >
+                          حذف
+                        </button>
+                      </div>
+                    ))}
+                    <div className={styles.row} style={{ marginTop: 0, justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSecondary}`}
+                        disabled={busy}
+                        onClick={() => {
+                          const key = `opt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+                          setRsvpOptions((prev) => [...(prev || []), { key, label: 'خيار جديد' }]);
+                        }}
+                      >
+                        إضافة خيار
+                      </button>
+                    </div>
+                    <div className={styles.muted} style={{ marginTop: 0 }}>
+                      ملاحظة: لا تحذفي كل الخيارات—لازم خيارين على الأقل.
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className={styles.row} style={{ marginTop: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <div className={styles.hint} style={{ marginTop: 0 }}>نص رسالة RSVP (يظهر في الإيميل)</div>
+                  <textarea
+                    className={styles.input}
+                    value={rsvpMessage}
+                    onChange={(e) => setRsvpMessage(e.target.value)}
+                    rows={3}
+                    style={{ resize: 'vertical' }}
+                    disabled={busy}
+                  />
+                </div>
+              </div>
+
+              <div className={styles.row} style={{ marginTop: 12, justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setRsvpSettingsOpen(false)} disabled={busy}>
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  className={styles.btn}
+                  onClick={saveRsvpSettings}
+                  disabled={busy}
+                  title="حفظ إعدادات RSVP"
+                >
+                  حفظ إعدادات RSVP
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        </div>
+
+        {surveyOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) {
+                setSurveyOpen(false);
+                if (minimalCrowds) onClose?.();
+              }
+            }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0,0,0,0.32)',
+              backdropFilter: 'blur(6px)',
+              WebkitBackdropFilter: 'blur(6px)',
+              zIndex: 10003,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
+            }}
+          >
+            <div
+              className={styles.dropZone}
+              style={{
+                width: 'min(980px, 96vw)',
+                maxHeight: '86vh',
+                overflow: 'auto',
+                margin: 0,
+                background: 'rgba(17, 24, 39, 0.92)',
+                border: '1px solid rgba(255,255,255,0.14)',
+                boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
+              }}
+            >
+              <div className={styles.row} style={{ marginTop: 0, justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ fontWeight: 900 }}>استبيان</div>
+                  <div className={styles.muted} style={{ marginTop: 4 }}>
+                    أنشئ استبيان ثم جدوله للإرسال على إيميلات الدعوات.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnSecondary}`}
+                  onClick={() => {
+                    setSurveyOpen(false);
+                    if (minimalCrowds) onClose?.();
+                  }}
+                  disabled={busy}
+                >
+                  إغلاق
+                </button>
+              </div>
+
+              <div className={styles.row} style={{ marginTop: 12, gap: 10 }}>
+                <div style={{ flex: 1 }}>
+                  <div className={styles.hint} style={{ marginTop: 0 }}>عنوان الاستبيان</div>
+                  <input className={styles.input} value={surveyTitle} onChange={(e) => setSurveyTitle(e.target.value)} placeholder="مثال: تقييم الفعالية" disabled={busy} />
+                </div>
+              </div>
+              <div className={styles.row} style={{ marginTop: 10, gap: 10 }}>
+                <div style={{ flex: 1 }}>
+                  <div className={styles.hint} style={{ marginTop: 0 }}>نص (اختياري) يظهر في الإيميل وأعلى الاستبيان</div>
+                  <textarea className={styles.input} value={surveyIntro} onChange={(e) => setSurveyIntro(e.target.value)} rows={3} style={{ resize: 'vertical' }} disabled={busy} />
+                </div>
+              </div>
+
+              <div style={{ marginTop: 10 }}>
+                <div className={styles.hint} style={{ marginTop: 0 }}>الأسئلة</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
+                  {(surveyQuestions || []).map((q, qIdx) => (
+                    <div key={qIdx} className={styles.row} style={{ marginTop: 0, alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+                      <div style={{ flex: 1, minWidth: 260 }}>
+                        <input
+                          className={styles.input}
+                          value={String(q?.prompt || '')}
+                          onChange={(e) => setSurveyQuestions((prev) => (prev || []).map((x, i) => (i === qIdx ? { ...x, prompt: e.target.value } : x)))}
+                          placeholder={`سؤال ${qIdx + 1}`}
+                          disabled={busy}
+                        />
+                        <div className={styles.row} style={{ marginTop: 8, gap: 10, alignItems: 'center' }}>
+                          <select
+                            className={`${styles.input} ${styles.smallInput}`}
+                            value={String(q?.type || 'multiple_choice')}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setSurveyQuestions((prev) => (prev || []).map((x, i) => (i === qIdx ? {
+                                ...x,
+                                type: v,
+                                options: v === 'multiple_choice' ? (Array.isArray(x.options) && x.options.length ? x.options : [{ label: 'نعم' }, { label: 'لا' }]) : [],
+                              } : x)));
+                            }}
+                            disabled={busy}
+                          >
+                            <option value="multiple_choice">اختيار متعدد</option>
+                            <option value="text">إجابة مفتوحة</option>
+                          </select>
+                          <label className={styles.muted} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(q?.required)}
+                              onChange={(e) => setSurveyQuestions((prev) => (prev || []).map((x, i) => (i === qIdx ? { ...x, required: e.target.checked } : x)))}
+                              disabled={busy}
+                            />
+                            مطلوب
+                          </label>
+                        </div>
+
+                        {String(q?.type || '') === 'multiple_choice' && (
+                          <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {(Array.isArray(q?.options) ? q.options : []).map((o, oIdx) => (
+                              <div key={oIdx} className={styles.row} style={{ marginTop: 0, gap: 8 }}>
+                                <input
+                                  className={styles.input}
+                                  value={String(o?.label || '')}
+                                  onChange={(e) => setSurveyQuestions((prev) => (prev || []).map((x, i) => {
+                                    if (i !== qIdx) return x;
+                                    const opts = (Array.isArray(x.options) ? x.options : []).map((oo, j) => (j === oIdx ? { ...oo, label: e.target.value } : oo));
+                                    return { ...x, options: opts };
+                                  }))}
+                                  placeholder={`خيار ${oIdx + 1}`}
+                                  disabled={busy}
+                                />
+                                <button
+                                  type="button"
+                                  className={`${styles.btn} ${styles.btnSecondary}`}
+                                  disabled={busy || (Array.isArray(q?.options) ? q.options.length : 0) <= 2}
+                                  onClick={() => setSurveyQuestions((prev) => (prev || []).map((x, i) => {
+                                    if (i !== qIdx) return x;
+                                    const opts = (Array.isArray(x.options) ? x.options : []).filter((_, j) => j !== oIdx);
+                                    return { ...x, options: opts };
+                                  }))}
+                                >
+                                  حذف
+                                </button>
+                              </div>
+                            ))}
+                            <div className={styles.row} style={{ marginTop: 0, justifyContent: 'flex-end' }}>
+                              <button
+                                type="button"
+                                className={`${styles.btn} ${styles.btnSecondary}`}
+                                disabled={busy}
+                                onClick={() => setSurveyQuestions((prev) => (prev || []).map((x, i) => {
+                                  if (i !== qIdx) return x;
+                                  const opts = Array.isArray(x.options) ? x.options : [];
+                                  return { ...x, options: [...opts, { label: 'خيار جديد' }] };
+                                }))}
+                              >
+                                إضافة خيار
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnSecondary}`}
+                          disabled={busy}
+                          onClick={() => setSurveyQuestions((prev) => [...(prev || []), { type: 'multiple_choice', prompt: `سؤال ${((prev || []).length + 1)}`, required: true, options: [{ label: 'نعم' }, { label: 'لا' }] }])}
+                        >
+                          + سؤال
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.logoDel}
+                          disabled={busy || (surveyQuestions || []).length <= 1}
+                          onClick={() => setSurveyQuestions((prev) => (prev || []).filter((_, i) => i !== qIdx))}
+                        >
+                          حذف السؤال
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className={styles.row} style={{ marginTop: 12, justifyContent: 'flex-end', gap: 8 }}>
+                  <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={createSurvey} disabled={busy}>
+                    حفظ الاستبيان
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ marginTop: 16 }}>
+                <div className={styles.hint} style={{ marginTop: 0 }}>جدولة إرسال الاستبيان</div>
+                <div className={styles.row} style={{ marginTop: 8, gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                  <div style={{ flex: '1 1 320px', minWidth: 260 }}>
+                    <div className={styles.hint} style={{ marginTop: 0 }}>اختر الاستبيان</div>
+                    <select
+                      className={styles.input}
+                      value={surveySelectedSurveyId ?? ''}
+                      onChange={(e) => setSurveySelectedSurveyId(e.target.value ? Number(e.target.value) : null)}
+                      disabled={busy}
+                    >
+                      <option value="">— اختر —</option>
+                      {(surveys || []).map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.title}{s.booking_name ? ` — ${s.booking_name}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <div className={styles.hint} style={{ marginTop: 0 }}>تاريخ الإرسال</div>
+                    <input className={`${styles.input} ${styles.smallInput}`} type="date" value={surveySendDate} onChange={(e) => setSurveySendDate(e.target.value)} disabled={busy} />
+                  </div>
+                  <div>
+                    <div className={styles.hint} style={{ marginTop: 0 }}>وقت الإرسال</div>
+                    <input className={`${styles.input} ${styles.smallInput}`} type="time" value={surveySendTime} onChange={(e) => setSurveySendTime(e.target.value)} disabled={busy} />
+                  </div>
+                </div>
+
+                <div className={styles.row} style={{ marginTop: 10, gap: 10, flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 260 }}>
+                    <div className={styles.hint} style={{ marginTop: 0 }}>العنوان (Subject)</div>
+                    <input className={styles.input} value={surveySubject} onChange={(e) => setSurveySubject(e.target.value)} disabled={busy} />
+                  </div>
+                </div>
+                <div className={styles.row} style={{ marginTop: 10, gap: 10, flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 260 }}>
+                    <div className={styles.hint} style={{ marginTop: 0 }}>نص الإيميل (اختياري)</div>
+                    <textarea className={styles.input} value={surveyMessage} onChange={(e) => setSurveyMessage(e.target.value)} rows={3} style={{ resize: 'vertical' }} disabled={busy} />
+                  </div>
+                </div>
+
+                <div className={styles.row} style={{ marginTop: 10, justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <div className={styles.checkboxes}>
+                    <label>
+                      <input type="radio" name="survey_aud" checked={surveyAudience === 'all_with_email'} onChange={() => setSurveyAudience('all_with_email')} />
+                      كل الإيميلات (المدعوين اللي عندهم إيميل)
+                    </label>
+                    <label>
+                      <input type="radio" name="survey_aud" checked={surveyAudience === 'selected'} onChange={() => setSurveyAudience('selected')} />
+                      تحديد أشخاص
+                    </label>
+                    {surveyAudience === 'selected' && (
+                      <>
+                        <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={surveySelectAllInvitesWithEmail} disabled={busy}>
+                          تحديد الكل
+                        </button>
+                        <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={surveyClearSelectedInvites} disabled={busy}>
+                          إلغاء التحديد
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <button type="button" className={styles.btn} onClick={createSurveyDispatch} disabled={busy || !surveySelectedSurveyId}>
+                    جدولة الإرسال
+                  </button>
+                </div>
+
+                {surveyAudience === 'selected' && (
+                  <div className={styles.tableWrap} style={{ marginTop: 12 }}>
+                    {Array.isArray(existingInvites) && existingInvites.filter((x) => x && crowdInviteHasEmail(x)).length > 0 ? (
+                      <table className={styles.table}>
+                        <thead>
+                          <tr>
+                            <th>تحديد</th>
+                            <th>الاسم</th>
+                            <th>الإيميل</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {existingInvites
+                            .filter((x) => x && crowdInviteHasEmail(x))
+                            .map((x) => (
+                              <tr key={x.id} style={surveySelectedIds.has(Number(x.id)) ? { outline: '1px solid rgba(37,99,235,.55)', background: 'rgba(37,99,235,.10)' } : undefined}>
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    checked={surveySelectedIds.has(Number(x.id))}
+                                    onChange={() => toggleSelectedInviteForSurvey(x.id)}
+                                    disabled={busy}
+                                    style={{ transform: 'scale(1.2)' }}
+                                  />
+                                </td>
+                                <td>{x.full_name || '—'}</td>
+                                <td style={{ direction: 'ltr', textAlign: 'left' }}>{crowdInviteEmail(x)}</td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <div className={styles.muted} style={{ padding: 12 }}>
+                        {(existingInvites || []).length === 0 ? (
+                          <>
+                            لم تُحمَّل قائمة المدعوين أو لا يوجد مدعوون لهذا المشروع بعد.
+                            <div className={styles.row} style={{ marginTop: 10 }}>
+                              <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={refreshExistingInvites} disabled={busy}>
+                                تحديث قائمة المدعوين
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            يوجد <strong>{(existingInvites || []).length}</strong> مدعو/ين في المشروع لكن لا يوجد <strong>إيميل</strong> صالح مسجّل لأي منهم (إرسال الاستبيان يعتمد على البريد). راجع الدعوات من قسم إضافة الحشود أو ملف الاستيراد وتأكد من عمود الإيميل.
+                            <div className={styles.row} style={{ marginTop: 10 }}>
+                              <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={refreshExistingInvites} disabled={busy}>
+                                إعادة تحميل القائمة
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {(Array.isArray(surveys) && surveys.length > 0) && (
+                <div style={{ marginTop: 16 }}>
+                  <div className={styles.hint} style={{ marginTop: 0 }}>الاستبيانات</div>
+                  <div className={styles.logosGrid}>
+                    {surveys.map((s) => (
+                      <div key={s.id} className={styles.logoCard}>
+                        <div className={styles.logoMeta} style={{ alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+                          <span style={{ flex: '1 1 380px', minWidth: 260 }}>
+                            <b>{s.title}</b>
+                            <div className={styles.muted}>أسئلة: {Array.isArray(s.questions) ? s.questions.length : 0}</div>
+                            {surveyPreviewId === Number(s.id) && (
+                              <div style={{ marginTop: 8 }}>
+                                {(Array.isArray(s.questions) ? s.questions : []).slice(0, 8).map((q, idx) => (
+                                  <div key={q.id || idx} className={styles.muted} style={{ marginTop: 4 }}>
+                                    {idx + 1}. {q.prompt}
+                                    {String(q.type) === 'multiple_choice' && Array.isArray(q.options) && q.options.length > 0 && (
+                                      <div className={styles.muted} style={{ marginTop: 2 }}>
+                                        الخيارات: {(q.options || []).map((o) => o.label).filter(Boolean).join('، ')}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                                {(Array.isArray(s.questions) ? s.questions.length : 0) > 8 && (
+                                  <div className={styles.muted} style={{ marginTop: 6 }}>
+                                    ... والمزيد
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </span>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnSecondary}`}
+                              onClick={() => setSurveyPreviewId((prev) => (Number(prev) === Number(s.id) ? null : Number(s.id)))}
+                              disabled={busy}
+                            >
+                              {surveyPreviewId === Number(s.id) ? 'إخفاء' : 'عرض'}
+                            </button>
+                            <button type="button" className={styles.logoDel} onClick={() => deleteSurvey(s.id)} disabled={busy}>
+                              حذف
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(Array.isArray(surveyDispatches) && surveyDispatches.length > 0) && (
+                <div style={{ marginTop: 16 }}>
+                  <div className={styles.hint} style={{ marginTop: 0 }}>إرسالات الاستبيان</div>
+                  <div className={styles.logosGrid}>
+                    {surveyDispatches.map((d) => (
+                      <div key={d.id} className={styles.logoCard}>
+                        <div className={styles.logoMeta} style={{ alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+                          <span style={{ flex: '1 1 380px', minWidth: 260 }}>
+                            <b>{d.survey_title || 'استبيان'}</b>
+                            <div className={styles.muted}>وقت الإرسال: {d.send_at ? String(d.send_at).replace('T', ' ').replace('Z', '') : '—'}</div>
+                            <div className={styles.muted}>المستهدف: {d.audience === 'selected' ? 'محدد' : 'الكل (عنده إيميل)'} — عدد: {d.targets_count ?? 0}</div>
+                            {d.sent_at && (
+                              <div className={styles.muted}>
+                                تم الإرسال: {String(d.sent_at).replace('T', ' ').replace('Z', '')} — نجاح: {d.sent_count ?? 0} — فشل: {d.fail_count ?? 0}
+                              </div>
+                            )}
+                          </span>
+                          <div style={{ display: 'flex', gap: 8, flex: '0 0 auto', alignSelf: 'flex-start', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => openSurveyTargets(d.id)} disabled={busy}>
+                              عرض المستهدفين
+                            </button>
+                            <button type="button" className={styles.logoDel} onClick={() => deleteSurveyDispatch(d.id)} disabled={busy || !!d.sent_at}>
+                              حذف
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {surveyTargetsModalId != null && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  onMouseDown={(e) => {
+                    if (e.target === e.currentTarget) closeSurveyTargets();
+                  }}
+                  style={{
+                    position: 'fixed',
+                    inset: 0,
+                    background: 'rgba(0,0,0,0.32)',
+                    backdropFilter: 'blur(6px)',
+                    WebkitBackdropFilter: 'blur(6px)',
+                    zIndex: 10004,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 16,
+                  }}
+                >
+                  <div
+                    className={styles.dropZone}
+                    style={{
+                      width: 'min(980px, 96vw)',
+                      maxHeight: '86vh',
+                      overflow: 'auto',
+                      margin: 0,
+                      background: 'rgba(17, 24, 39, 0.92)',
+                      border: '1px solid rgba(255,255,255,0.14)',
+                      boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
+                    }}
+                  >
+                    <div className={styles.row} style={{ marginTop: 0, justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div>
+                        <div style={{ fontWeight: 800 }}>المستهدفين</div>
+                        <div className={styles.muted} style={{ marginTop: 4 }}>
+                          إرسال رقم: {surveyTargetsModalId}
+                        </div>
+                      </div>
+                      <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={closeSurveyTargets}>
+                        إغلاق
+                      </button>
+                    </div>
+
+                    <div className={styles.row} style={{ marginTop: 10, gap: 10, alignItems: 'flex-end' }}>
+                      <div style={{ flex: 1 }}>
+                        <div className={styles.hint} style={{ marginTop: 0 }}>بحث (اسم / إيميل)</div>
+                        <input
+                          className={styles.input}
+                          value={surveyTargetsSearch}
+                          onChange={(e) => setSurveyTargetsSearch(e.target.value)}
+                          placeholder="اكتب جزء من الاسم أو الإيميل…"
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ marginTop: 12 }}>
+                      {surveyTargetsLoading.has(Number(surveyTargetsModalId)) ? (
+                        <div className={styles.muted}>جاري التحميل…</div>
+                      ) : (
+                        <div className={styles.tableWrap} style={{ marginTop: 0 }}>
+                          <table className={styles.table}>
+                            <thead>
+                              <tr>
+                                <th>الاسم</th>
+                                <th>الإيميل</th>
+                                <th>الحالة</th>
+                                <th>وقت الإرسال</th>
+                                <th>تمت الإجابة</th>
+                                <th>سبب الفشل</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(() => {
+                                const q = String(surveyTargetsSearch || '').trim().toLowerCase();
+                                const rows0 = surveyTargetsByDispatchId[surveyTargetsModalId] || [];
+                                const rows1 = !q
+                                  ? rows0
+                                  : rows0.filter((t) => {
+                                      const name = String(t?.invitation?.full_name || '').toLowerCase();
+                                      const email = String(t?.email || t?.invitation?.email || '').toLowerCase();
+                                      return name.includes(q) || email.includes(q);
+                                    });
+                                if (!rows1.length) {
+                                  return (
+                                    <tr>
+                                      <td colSpan={6} className={styles.muted}>لا يوجد نتائج.</td>
+                                    </tr>
+                                  );
+                                }
+                                return rows1.map((t) => (
+                                  <tr key={t.id}>
+                                    <td>{t?.invitation?.full_name || '—'}</td>
+                                    <td style={{ direction: 'ltr', textAlign: 'left' }}>{t.email || t?.invitation?.email || '—'}</td>
+                                    <td>{statusLabel(t.status)}</td>
+                                    <td>{t.sent_at ? String(t.sent_at).replace('T', ' ').replace('Z', '') : '—'}</td>
+                                    <td>{t.submitted_at ? 'نعم' : 'لا'}</td>
+                                    <td title={t.error || ''} style={{ maxWidth: 320 }}>
+                                      {String(t.error || '').trim() ? (
+                                        <span className={styles.muted} style={{ display: 'inline-block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 320 }}>
+                                          {String(t.error || '').trim()}
+                                        </span>
+                                      ) : (
+                                        '—'
+                                      )}
+                                    </td>
+                                  </tr>
+                                ));
+                              })()}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

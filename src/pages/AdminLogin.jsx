@@ -17,7 +17,7 @@ function generateCode() {
 }
 
 export default function AdminLogin() {
-  const { login, user, resetPassword } = useAuth();
+  const { login, user, requestPasswordResetCode, verifyPasswordResetCode, resetPassword } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -35,8 +35,7 @@ export default function AdminLogin() {
 
   // خطوة الرمز
   const [code, setCode] = useState(['', '', '', '']);
-  const [sentCode, setSentCode] = useState('');
-  const [demoCode, setDemoCode] = useState(''); // للعرض التجريبي
+  const [resetToken, setResetToken] = useState('');
   const [timer, setTimer] = useState(0);
   const [codeError, setCodeError] = useState('');
   const codeRefs = [useRef(), useRef(), useRef(), useRef()];
@@ -82,15 +81,15 @@ export default function AdminLogin() {
     setFpError('');
     if (!fpEmail.trim()) { setFpError('أدخل بريدك الإلكتروني'); return; }
     setFpLoading(true);
-    // تأخير بسيط لمحاكاة الإرسال
-    await new Promise((r) => setTimeout(r, 800));
-    const generated = generateCode();
-    setSentCode(generated);
-    setDemoCode(generated);
+    const ok = await requestPasswordResetCode(fpEmail.trim());
     setCode(['', '', '', '']);
     setCodeError('');
     setTimer(40);
-    setStep('code');
+    if (ok) {
+      setStep('code');
+    } else {
+      setFpError('تعذر إرسال الرمز، حاول مرة أخرى');
+    }
     setFpLoading(false);
     setTimeout(() => codeRefs[0].current?.focus(), 100);
   };
@@ -119,11 +118,18 @@ export default function AdminLogin() {
     }
   };
 
-  const handleVerifyCode = (e) => {
+  const handleVerifyCode = async (e) => {
     e.preventDefault();
     const entered = code.join('');
     if (entered.length < 4) { setCodeError('أدخل الرمز المكوّن من 4 أرقام'); return; }
-    if (entered !== sentCode) { setCodeError('الرمز غير صحيح، تحقق وأعد المحاولة'); return; }
+    setFpLoading(true);
+    const tok = await verifyPasswordResetCode(fpEmail.trim(), entered);
+    setFpLoading(false);
+    if (!tok) {
+      setCodeError('الرمز غير صحيح أو انتهت صلاحيته');
+      return;
+    }
+    setResetToken(tok);
     setCodeError('');
     setNewPw('');
     setConfirmPw('');
@@ -145,7 +151,7 @@ export default function AdminLogin() {
     if (!pwValid) { setResetError('كلمة السر لا تستوفي الشروط المطلوبة'); return; }
     if (newPw !== confirmPw) { setResetError('كلمتا السر غير متطابقتين'); return; }
     setFpLoading(true);
-    const ok = await resetPassword(fpEmail.trim(), newPw);
+    const ok = await resetPassword(fpEmail.trim(), resetToken, newPw);
     setFpLoading(false);
     if (ok) {
       setResetDone(true);
@@ -165,8 +171,7 @@ export default function AdminLogin() {
     setConfirmPw('');
     setResetError('');
     setResetDone(false);
-    setSentCode('');
-    setDemoCode('');
+    setResetToken('');
   };
 
   // ── الواجهة ───────────────────────────────
@@ -252,10 +257,6 @@ export default function AdminLogin() {
               <p className={styles.stepDesc}>
                 تم إرسال رمز مكوّن من 4 أرقام إلى <strong dir="ltr">{fpEmail}</strong>
               </p>
-              {/* عرض الرمز للتجربة */}
-              <div className={styles.demoCodeHint}>
-                للتجربة — الرمز: <strong dir="ltr">{demoCode}</strong>
-              </div>
               <form className={styles.form} onSubmit={handleVerifyCode}>
                 <div className={styles.codeInputs} onPaste={handleCodePaste}>
                   {code.map((digit, idx) => (

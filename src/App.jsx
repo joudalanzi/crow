@@ -8,6 +8,9 @@ import AdminDashboard from './pages/AdminDashboard';
 import NotificationReportPage from './pages/NotificationReportPage';
 import AttendanceDashboardPage from './pages/AttendanceDashboardPage';
 import AttendanceScannerPage from './pages/AttendanceScannerPage';
+import SurveyAdminPage from './pages/SurveyAdminPage';
+import RsvpPage from './pages/RsvpPage';
+import SurveyPage from './pages/SurveyPage';
 
 function ProtectedDashboard({ children }) {
   const { user, ready } = useAuth();
@@ -21,6 +24,8 @@ export default function App() {
     <Routes>
       <Route path="/" element={<HomePage />} />
       <Route path="/blog" element={<BlogPage />} />
+      <Route path="/rsvp" element={<RsvpPage />} />
+      <Route path="/survey" element={<SurveyPage />} />
       <Route path="/admin/login" element={<AdminLogin />} />
       <Route
         path="/admin"
@@ -43,6 +48,14 @@ export default function App() {
         element={
           <ProtectedDashboard>
             <AttendanceDashboardPage />
+          </ProtectedDashboard>
+        }
+      />
+      <Route
+        path="/admin/survey"
+        element={
+          <ProtectedDashboard>
+            <SurveyAdminPage />
           </ProtectedDashboard>
         }
       />

@@ -4,6 +4,36 @@ import styles from './AttendanceScannerPage.module.css';
 import { adminApi } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 
+const FRAME_STORAGE_KEY = 'attendance_scanner_frame_v1';
+
+function clampNum(n, min, max) {
+  const x = Number(n);
+  if (Number.isNaN(x)) return min;
+  return Math.max(min, Math.min(max, x));
+}
+
+function loadFramePrefs() {
+  try {
+    const raw = localStorage.getItem(FRAME_STORAGE_KEY);
+    if (!raw) return null;
+    const j = JSON.parse(raw);
+    if (!j || typeof j !== 'object') return null;
+    return {
+      size: clampNum(j.size, 180, 360),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveFramePrefs(prefs) {
+  try {
+    localStorage.setItem(FRAME_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
 function loadHtml5Qrcode() {
   if (window.Html5Qrcode) return Promise.resolve(window.Html5Qrcode);
   return new Promise((resolve, reject) => {
@@ -36,6 +66,20 @@ export default function AttendanceScannerPage() {
   const [ready, setReady] = useState(false);
   const [locked, setLocked] = useState(false);
   const [result, setResult] = useState(null);
+  const [showFrameControls, setShowFrameControls] = useState(false);
+  const [framePrefs, setFramePrefs] = useState(() => loadFramePrefs() || ({
+    size: 260,
+  }));
+  const latestQrboxSizeRef = useRef(framePrefs.size);
+  const onSuccessRef = useRef(null);
+
+  useEffect(() => {
+    latestQrboxSizeRef.current = framePrefs.size;
+  }, [framePrefs.size]);
+
+  useEffect(() => {
+    saveFramePrefs(framePrefs);
+  }, [framePrefs]);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,6 +100,8 @@ export default function AttendanceScannerPage() {
     const qr = new Html5Qrcode(readerId);
     qrRef.current = qr;
 
+    let disposed = false;
+
     const onSuccess = async (decodedText) => {
       if (locked) return;
       setLocked(true);
@@ -70,12 +116,13 @@ export default function AttendanceScannerPage() {
       }
 
       try {
-        const res = await adminApi.scanInvitationAdmin(parsed.value);
+        const res = await adminApi.scanInvitationAdmin(parsed.value, bookingId);
         if (res?.ok) {
           const inv = res.invitation || {};
+          const code = String(res?.code || '');
           setResult({
-            color: 'green',
-            title: 'مسموح',
+            color: code === 'ALREADY_CHECKED_IN' ? 'yellow' : 'green',
+            title: code === 'ALREADY_CHECKED_IN' ? 'تم تسجيله مسبقاً' : 'مسموح',
             details: {
               name: inv.full_name,
               phone: inv.phone,
@@ -111,22 +158,66 @@ export default function AttendanceScannerPage() {
           await qr.resume();
         } catch {
           try {
-            await qr.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 260 } }, onSuccess);
+            await qr.start(
+              { facingMode: 'environment' },
+              { fps: 10, qrbox: { width: latestQrboxSizeRef.current, height: latestQrboxSizeRef.current } },
+              onSuccess
+            );
           } catch {}
         }
-      }, 3000);
+      }, 10000);
     };
+    onSuccessRef.current = onSuccess;
 
     qr
-      .start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 260 } }, onSuccess)
+      .start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: latestQrboxSizeRef.current, height: latestQrboxSizeRef.current } },
+        onSuccess
+      )
       .catch(() => {});
 
     return () => {
-      try { qr.stop(); } catch {}
-      try { qr.clear(); } catch {}
+      disposed = true;
+      (async () => {
+        try { await qr.stop(); } catch {}
+        try { await qr.clear(); } catch {}
+      })();
       qrRef.current = null;
+      onSuccessRef.current = null;
     };
   }, [ready, canUse, readerId, locked]);
+
+  // عند تغيير حجم الإطار: أعد تشغيل الماسح بطريقة آمنة (تجنب removeChild errors)
+  useEffect(() => {
+    if (!ready || !canUse) return;
+    const qr = qrRef.current;
+    const onSuccess = onSuccessRef.current;
+    if (!onSuccess) return;
+    if (!qr) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        // قد يكون في وضع pause/resume أثناء عرض نتيجة، لذلك نلف كل شيء بتجارب آمنة
+        await qr.stop();
+      } catch {}
+      if (cancelled) return;
+      try {
+        await qr.clear();
+      } catch {}
+      if (cancelled) return;
+      try {
+        await qr.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: latestQrboxSizeRef.current, height: latestQrboxSizeRef.current } },
+          onSuccess
+        );
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [framePrefs.size, ready, canUse, locked]);
 
   if (!canUse) {
     return (
@@ -138,7 +229,18 @@ export default function AttendanceScannerPage() {
   }
 
   return (
-    <div className={styles.wrap} dir="rtl">
+    <div
+      className={styles.wrap}
+      dir="rtl"
+      style={{
+        '--scan-frame-color': '#ffffff',
+        '--scan-frame-width': '6px',
+        '--scan-frame-opacity': '0.9',
+        '--scan-frame-radius': '14px',
+        '--scan-frame-size': `${framePrefs.size}px`,
+        '--scan-frame-corner': `${Math.max(28, Math.min(70, Math.round(framePrefs.size * 0.18)))}px`,
+      }}
+    >
       <header className={styles.header}>
         <h1 className={styles.title}>
           ماسح QR (الحضور){bookingId ? ` — مشروع #${bookingId}` : ''}
@@ -147,14 +249,45 @@ export default function AttendanceScannerPage() {
           <Link className={styles.linkBtn} to={`/admin/attendance${bookingId ? `?booking_id=${bookingId}` : ''}`}>
             لوحة الحضور
           </Link>
+          <button
+            type="button"
+            className={styles.linkBtn}
+            onClick={() => setShowFrameControls((s) => !s)}
+            aria-expanded={showFrameControls}
+          >
+            إعدادات الإطار
+          </button>
           <Link className={styles.back} to="/admin">
             ← العودة للوحة الإدارة
           </Link>
         </div>
       </header>
 
+      {showFrameControls && (
+        <section className={styles.frameControls} aria-label="إعدادات إطار القراءة">
+          <div className={styles.frameRow}>
+            <label className={styles.frameLabel}>
+              <span>الحجم</span>
+              <input
+                className={styles.frameRange}
+                type="range"
+                min={180}
+                max={360}
+                step={10}
+                value={framePrefs.size}
+                onChange={(e) => setFramePrefs((p) => ({ ...p, size: clampNum(e.target.value, 180, 360) }))}
+              />
+              <span className={styles.frameValue}>{framePrefs.size}px</span>
+            </label>
+          </div>
+        </section>
+      )}
+
       <div className={styles.card}>
-        <div className={styles.reader} id={readerId} />
+        <div className={styles.readerWrap}>
+          <div className={styles.reader} id={readerId} />
+          <div className={styles.frameOverlay} aria-hidden="true" />
+        </div>
         {result && (
           <div className={`${styles.result} ${styles[result.color] || ''}`}>
             <div className={styles.resultTitle}>{result.title}</div>

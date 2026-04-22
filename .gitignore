@@ -21,3 +21,6 @@ desktop.ini
 .vscode/
 *.swp
 *.swo
+
+# Playwright auth state
+.auth/

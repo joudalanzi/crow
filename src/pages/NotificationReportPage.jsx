@@ -9,8 +9,6 @@ export default function NotificationReportPage() {
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
   const [lastPage, setLastPage] = useState(1);
-  const attendanceUrl =
-    import.meta.env.VITE_ATTENDANCE_DASHBOARD_URL || 'http://127.0.0.1:8010/dashboard';
 
   useEffect(() => {
     if (!getToken()) {
@@ -58,14 +56,6 @@ export default function NotificationReportPage() {
           <Link to="/admin" className={styles.back}>
             ← العودة للوحة الإدارة
           </Link>
-          <a
-            className={styles.attendanceBtn}
-            href={attendanceUrl}
-            target="_blank"
-            rel="noreferrer"
-          >
-            لوحة الحضور
-          </a>
         </div>
       </header>
 

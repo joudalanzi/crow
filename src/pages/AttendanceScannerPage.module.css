@@ -8,6 +8,12 @@
   color: #e5e7eb;
   display: flex;
   flex-direction: column;
+  --scan-frame-color: #ffffff;
+  --scan-frame-width: 6px;
+  --scan-frame-opacity: 0.9;
+  --scan-frame-radius: 14px;
+  --scan-frame-size: 260px;
+  --scan-frame-corner: 46px;
 }
 
 .header {
@@ -48,6 +54,45 @@
   font-weight: 900;
 }
 
+.frameControls {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.frameRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.frameLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 900;
+  font-size: 13px;
+  color: rgba(229, 231, 235, 0.9);
+}
+
+.frameRange {
+  width: 160px;
+}
+
+.frameValue {
+  min-width: 46px;
+  text-align: right;
+  color: rgba(229, 231, 235, 0.75);
+  font-weight: 900;
+  font-size: 12px;
+}
+
+.frameColor { display: none; }
+.presetBtn { display: none; }
+
 .card {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -57,6 +102,15 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.readerWrap {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  border-radius: 14px;
+  overflow: hidden;
 }
 
 .reader {
@@ -74,14 +128,61 @@
 .reader :global(canvas),
 .reader :global(img) {
   width: 100% !important;
-  height: auto !important;
-  max-height: calc(100vh - 150px) !important;
+  height: 100% !important;
+  max-height: none !important;
   object-fit: cover;
   border-radius: 14px;
 }
 
 .reader :global(#qr-shaded-region) {
-  border-radius: 14px;
+  display: none !important;
+}
+
+.frameOverlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.frameOverlay::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--scan-frame-size);
+  height: var(--scan-frame-size);
+  transform: translate(-50%, -50%);
+  border-radius: var(--scan-frame-radius);
+  /* corners effect */
+  background:
+    linear-gradient(to right, rgba(0,0,0,0) 0, rgba(0,0,0,0) 24px, rgba(0,0,0,0) 100%),
+    linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,0) 24px, rgba(0,0,0,0) 100%);
+}
+
+.frameOverlay::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--scan-frame-size);
+  height: var(--scan-frame-size);
+  transform: translate(-50%, -50%);
+  border-radius: var(--scan-frame-radius);
+  opacity: var(--scan-frame-opacity);
+  /* 4 corner brackets */
+  background:
+    /* top-left */
+    linear-gradient(var(--scan-frame-color), var(--scan-frame-color)) left top / var(--scan-frame-corner) var(--scan-frame-width) no-repeat,
+    linear-gradient(var(--scan-frame-color), var(--scan-frame-color)) left top / var(--scan-frame-width) var(--scan-frame-corner) no-repeat,
+    /* top-right */
+    linear-gradient(var(--scan-frame-color), var(--scan-frame-color)) right top / var(--scan-frame-corner) var(--scan-frame-width) no-repeat,
+    linear-gradient(var(--scan-frame-color), var(--scan-frame-color)) right top / var(--scan-frame-width) var(--scan-frame-corner) no-repeat,
+    /* bottom-left */
+    linear-gradient(var(--scan-frame-color), var(--scan-frame-color)) left bottom / var(--scan-frame-corner) var(--scan-frame-width) no-repeat,
+    linear-gradient(var(--scan-frame-color), var(--scan-frame-color)) left bottom / var(--scan-frame-width) var(--scan-frame-corner) no-repeat,
+    /* bottom-right */
+    linear-gradient(var(--scan-frame-color), var(--scan-frame-color)) right bottom / var(--scan-frame-corner) var(--scan-frame-width) no-repeat,
+    linear-gradient(var(--scan-frame-color), var(--scan-frame-color)) right bottom / var(--scan-frame-width) var(--scan-frame-corner) no-repeat;
 }
 
 .result {
@@ -116,6 +217,9 @@
   }
   .linkBtn {
     padding: 0.45rem 0.75rem;
+  }
+  .frameRange {
+    width: 130px;
   }
 }
 

@@ -10,10 +10,20 @@ function Contact() {
   const dateToRef = useRef(null);
   const timeRef = useRef(null);
   const { setBookings } = useAppData();
+  const [bookingServices, setBookingServices] = useState([]);
   const [form, setForm] = useState({ name: '', mobile: '', service: '', dateFrom: '', dateTo: '', time: '', message: '' });
   const [errors, setErrors] = useState({});
+  const [dateFixMsg, setDateFixMsg] = useState('');
+  const dateFixMsgTimerRef = useRef(null);
   const [success, setSuccess] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const flashDateFixMsg = (msg) => {
+    if (!msg) return;
+    setDateFixMsg(msg);
+    if (dateFixMsgTimerRef.current) clearTimeout(dateFixMsgTimerRef.current);
+    dateFixMsgTimerRef.current = setTimeout(() => setDateFixMsg(''), 2200);
+  };
 
   const openPicker = (inputRef) => (e) => {
     const el = inputRef?.current;
@@ -41,6 +51,21 @@ function Contact() {
     setErrors(e);
     return Object.keys(e).length === 0;
   };
+
+  // قائمة الخدمات الخاصة بنموذج الحجز (مستقلة عن خدمات الرئيسية)
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await publicApi.bookingServices();
+        const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
+        if (!cancelled) setBookingServices(list);
+      } catch (_) {
+        if (!cancelled) setBookingServices([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   const handleSubmit = async (ev) => {
     ev.preventDefault();
@@ -91,7 +116,23 @@ function Contact() {
   };
 
   const handleChange = (field, value) => {
-    setForm((f) => ({ ...f, [field]: value }));
+    setForm((f) => {
+      const next = { ...f, [field]: value };
+      // توحيد قاعدة التواريخ: النهاية >= البداية
+      if (field === 'dateFrom') {
+        if (next.dateTo && next.dateTo < value) {
+          next.dateTo = value;
+          flashDateFixMsg('تنبيه: تاريخ النهاية لا يمكن أن يكون قبل تاريخ البداية. تم ضبطه تلقائياً.');
+        }
+      }
+      if (field === 'dateTo') {
+        if (next.dateFrom && value && value < next.dateFrom) {
+          next.dateTo = next.dateFrom;
+          flashDateFixMsg('تنبيه: تاريخ النهاية لا يمكن أن يكون قبل تاريخ البداية. تم ضبطه تلقائياً.');
+        }
+      }
+      return next;
+    });
     if (errors[field]) setErrors((e) => ({ ...e, [field]: '' }));
   };
 
@@ -138,11 +179,23 @@ function Contact() {
                 onChange={(e) => handleChange('service', e.target.value)}
               >
                 <option value="">اختر الخدمة</option>
-                <option value="مؤتمر">مؤتمر</option>
-                <option value="معرض">معرض</option>
-                <option value="تصوير وتوثيق">تصوير وتوثيق</option>
-                <option value="فعالية">فعالية</option>
-                <option value="استفسار عام">استفسار عام</option>
+                {(Array.isArray(bookingServices) && bookingServices.length > 0
+                  ? bookingServices
+                  : [
+                    { id: 'fallback-1', title: 'مؤتمر' },
+                    { id: 'fallback-2', title: 'معرض' },
+                    { id: 'fallback-3', title: 'تصوير وتوثيق' },
+                    { id: 'fallback-4', title: 'فعالية' },
+                    { id: 'fallback-5', title: 'استفسار عام' },
+                  ]).map((s) => {
+                  const title = String(s?.title || '').trim();
+                  if (!title) return null;
+                  return (
+                    <option key={s.id ?? title} value={title}>
+                      {title}
+                    </option>
+                  );
+                })}
               </select>
             </label>
             <label className={styles.label}>
@@ -172,6 +225,7 @@ function Contact() {
                   />
                 </div>
               </div>
+              {dateFixMsg && <span className={styles.error}>{dateFixMsg}</span>}
               {errors.dateTo && <span className={styles.error}>{errors.dateTo}</span>}
             </label>
             <label className={styles.label}>

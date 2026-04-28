@@ -195,6 +195,12 @@ export function AuthProvider({ children }) {
     setApiJwtPresent(false);
     setUser(null);
     setStoredUser(null);
+    // بعد الخروج: لا نترك المستخدم داخل لوحة الإدارة (وضع التطوير قد يبقي UI ظاهراً بدون JWT)
+    try {
+      if (typeof window !== 'undefined' && !window.location.pathname.includes('/admin/login')) {
+        window.location.href = '/admin/login';
+      }
+    } catch (_) {}
   };
 
   // تحديث صلاحيات المستخدم الحالي من الأدوار المحلية (المزامنة مع أدوار الـ API تتم من AdminDashboard)

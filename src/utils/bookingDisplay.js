@@ -229,3 +229,82 @@ export function deriveBookingLastUpdates({
   const rel = formatRelativeTimeAr(best.at.toISOString());
   return rel ? `${best.text} — ${rel}` : best.text;
 }
+
+/**
+ * نفس منطق deriveBookingLastUpdates لكن يرجّع تاريخ (Date) لآخر تحديث بدل النص.
+ * يفيد لترتيب المشاريع بالأحدث أولاً.
+ */
+export function deriveBookingLastUpdateAt({
+  booking,
+  tasks = [],
+  resources = [],
+  productSelections = [],
+  taskComments = [],
+  supportRequests = [],
+  users = [],
+  userName,
+}) {
+  const bid = String(booking?.id ?? '');
+  const nameOf = typeof userName === 'function' ? userName : (id) => String(id);
+  const userById = (id) => (users || []).find((u) => String(u.id) === String(id));
+
+  // updated_by + updatedAt (أولوية واضحة من السيرفر)
+  const byName = (booking?.updatedByName || '').trim();
+  if (byName) {
+    const uAt = booking?.updatedAt;
+    if (uAt) {
+      const at = new Date(uAt);
+      if (!Number.isNaN(at.getTime())) return at;
+    }
+  }
+
+  const candidates = [];
+
+  const la = booking?.lastActivity;
+  const laTs = parseLastActivityTimestamp(la);
+  if (laTs) candidates.push(laTs);
+
+  const bookingUpdatedAt = booking?.updatedAt;
+  if (bookingUpdatedAt) {
+    const at = new Date(bookingUpdatedAt);
+    if (!Number.isNaN(at.getTime())) candidates.push(at);
+  }
+
+  const bookingTasks = (tasks || []).filter((t) => String(t.bookingId) === bid);
+  const taskIdSet = new Set(bookingTasks.map((t) => t.id));
+
+  for (const t of bookingTasks) {
+    const raw = t.updatedAt || t.createdAt;
+    const at = raw ? new Date(raw) : null;
+    if (at && !Number.isNaN(at.getTime())) candidates.push(at);
+  }
+
+  for (const pb of productSelections || []) {
+    if (!pb.taskId || !taskIdSet.has(String(pb.taskId))) continue;
+    const raw = pb.updatedAt || pb.createdAt;
+    const at = raw ? new Date(raw) : null;
+    if (at && !Number.isNaN(at.getTime())) candidates.push(at);
+  }
+
+  for (const c of taskComments || []) {
+    if (!c.taskId || !taskIdSet.has(String(c.taskId))) continue;
+    const at = new Date(c.createdAt || 0);
+    if (!Number.isNaN(at.getTime())) candidates.push(at);
+  }
+
+  for (const sr of supportRequests || []) {
+    if (!sr.taskId || !taskIdSet.has(String(sr.taskId))) continue;
+    const raw = sr.updatedAt || sr.createdAt;
+    const at = raw ? new Date(raw) : new Date(sr.createdAt || 0);
+    if (!Number.isNaN(at.getTime())) candidates.push(at);
+  }
+
+  // userById/nameOf فقط للمطابقة المستقبلية (يبقى هنا لتناسق التوقيع)
+  void nameOf;
+  void userById;
+  void resources;
+
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => b - a);
+  return candidates[0] || null;
+}

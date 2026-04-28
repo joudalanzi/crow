@@ -205,6 +205,7 @@ export const authApi = {
 export const publicApi = {
   home:     ()     => get('/home'),
   services: ()     => get('/services'),
+  bookingServices: () => get('/booking-services'),
   galleryImages: () => get('/gallery-images'),
   serviceEventImages: () => get('/service-event-images'),
   blog:     (page) => get(`/blog?per_page=6&page=${page || 1}`),
@@ -245,6 +246,7 @@ export const adminApi = {
     p.set('per_page', String(perPage));
     p.set('page', String(page));
     if (o.onlyTrashed) p.set('only_trashed', '1');
+    if (o.forRegistry) p.set('for_registry', '1');
     return get(`/admin/bookings?${p.toString()}`);
   },
   createBooking:  (data)     => post('/admin/bookings', data),
@@ -283,6 +285,12 @@ export const adminApi = {
   createService:  (data)     => post('/admin/services', data),
   updateService:  (id, data) => put(`/admin/services/${id}`, data),
   deleteService:  (id)       => del(`/admin/services/${id}`),
+
+  // Booking form service options (independent from homepage services)
+  bookingServices: () => get('/admin/booking-services'),
+  createBookingService: (data) => post('/admin/booking-services', data),
+  updateBookingService: (id, data) => put(`/admin/booking-services/${id}`, data),
+  deleteBookingService: (id) => del(`/admin/booking-services/${id}`),
 
   // Services media (Gallery + Service events images)
   galleryImages: () => get('/admin/gallery-images'),

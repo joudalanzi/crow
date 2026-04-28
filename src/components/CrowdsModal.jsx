@@ -79,7 +79,12 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
   const [busy, setBusy] = useState(false);
   const [lastCreated, setLastCreated] = useState([]);
   const [existingInvites, setExistingInvites] = useState([]);
+  const [existingInvitesPage, setExistingInvitesPage] = useState(1);
+  const [existingInvitesMeta, setExistingInvitesMeta] = useState({ lastPage: 1, total: 0, perPage: 200 });
+  const [existingInvitesLoading, setExistingInvitesLoading] = useState(false);
   const [error, setError] = useState('');
+  const [dateFixMsg, setDateFixMsg] = useState('');
+  const dateFixMsgTimerRef = useRef(null);
   const [logos, setLogos] = useState([]);
   const [photos, setPhotos] = useState([]);
   const [newLogoTitle, setNewLogoTitle] = useState('');
@@ -94,6 +99,135 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
   const [companyAccountsSaved, setCompanyAccountsSaved] = useState('');
   const [eventUrl, setEventUrl] = useState('');
   const [eventUrlSaved, setEventUrlSaved] = useState('');
+
+  const SOCIAL_PLATFORMS = useMemo(() => ([
+    { key: 'instagram', label: 'Instagram', base: 'https://instagram.com/' },
+    { key: 'snapchat', label: 'Snapchat', base: 'https://snapchat.com/add/' },
+    { key: 'tiktok', label: 'TikTok', base: 'https://www.tiktok.com/@' },
+    { key: 'x', label: 'X', base: 'https://x.com/' },
+    { key: 'linkedin', label: 'LinkedIn', base: 'https://www.linkedin.com/in/' },
+  ]), []);
+
+  const emptySocial = useMemo(
+    () => Object.fromEntries(SOCIAL_PLATFORMS.map((p) => [p.key, { username: '', url: '' }])),
+    [SOCIAL_PLATFORMS]
+  );
+
+  const buildSocialUrl = (platformKey, username) => {
+    const u = String(username || '').trim().replace(/^@+/, '');
+    if (!u) return '';
+    const p = SOCIAL_PLATFORMS.find((x) => x.key === platformKey);
+    if (!p) return '';
+    return `${p.base}${encodeURIComponent(u)}`;
+  };
+
+  const parseContactAccounts = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return emptySocial;
+    if (s.startsWith('{')) {
+      try {
+        const obj = JSON.parse(s);
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+          const out = { ...emptySocial };
+          for (const p of SOCIAL_PLATFORMS) {
+            const v = obj[p.key];
+            if (!v || typeof v !== 'object') continue;
+            const username = String(v.username || '').trim().replace(/^@+/, '');
+            const url = String(v.url || '').trim();
+            if (!username && !url) continue;
+            out[p.key] = { username, url: url || (username ? buildSocialUrl(p.key, username) : '') };
+          }
+          return out;
+        }
+      } catch (_) {}
+    }
+    // legacy: "Instagram: @name" per line
+    const out = { ...emptySocial };
+    const lines = s.split(/\r\n|\n|\r/).map((x) => x.trim()).filter(Boolean);
+    for (const line of lines) {
+      const m = line.match(/^([a-zA-Z ]+)\s*:\s*(.+)$/);
+      if (!m) continue;
+      const keyRaw = String(m[1] || '').trim().toLowerCase();
+      const valRaw = String(m[2] || '').trim();
+      const mapKey =
+        keyRaw.includes('insta') ? 'instagram' :
+        keyRaw.includes('snap') ? 'snapchat' :
+        keyRaw.includes('tiktok') ? 'tiktok' :
+        (keyRaw === 'x' || keyRaw.includes('twitter')) ? 'x' :
+        keyRaw.includes('linked') ? 'linkedin' :
+        null;
+      if (!mapKey) continue;
+      const isUrl = /^https?:\/\//i.test(valRaw);
+      const username = isUrl ? '' : valRaw.replace(/^@+/, '');
+      out[mapKey] = {
+        username,
+        url: isUrl ? valRaw : (username ? buildSocialUrl(mapKey, username) : ''),
+      };
+    }
+    return out;
+  };
+
+  const serializeContactAccounts = (social) => {
+    const obj = {};
+    for (const p of SOCIAL_PLATFORMS) {
+      const row = social?.[p.key] || {};
+      const username = String(row.username || '').trim().replace(/^@+/, '');
+      const url = String(row.url || '').trim();
+      if (!username && !url) continue;
+      obj[p.key] = {
+        username,
+        url: url || (username ? buildSocialUrl(p.key, username) : ''),
+      };
+    }
+    if (Object.keys(obj).length === 0) return '';
+    return JSON.stringify(obj);
+  };
+
+  const [companySocial, setCompanySocial] = useState(() => emptySocial);
+
+  const socialIcon = (key) => {
+    const common = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' };
+    if (key === 'x') {
+      return (
+        <svg {...common}>
+          <path d="M18.9 3H22l-6.8 7.7L23 21h-6.1l-4.8-6.2L6.7 21H3.5l7.3-8.3L1 3h6.2l4.3 5.7L18.9 3Z" fill="currentColor" />
+        </svg>
+      );
+    }
+    if (key === 'instagram') {
+      return (
+        <svg {...common}>
+          <path d="M7.5 2h9A5.5 5.5 0 0 1 22 7.5v9A5.5 5.5 0 0 1 16.5 22h-9A5.5 5.5 0 0 1 2 16.5v-9A5.5 5.5 0 0 1 7.5 2Z" stroke="currentColor" strokeWidth="2" />
+          <path d="M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z" stroke="currentColor" strokeWidth="2" />
+          <path d="M17.8 6.2h.01" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+        </svg>
+      );
+    }
+    if (key === 'tiktok') {
+      return (
+        <svg {...common}>
+          <path d="M14 3v10.2a3.8 3.8 0 1 1-3.3-3.77" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <path d="M14 6.2c1.2 1.9 2.9 3 5 3.1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    }
+    if (key === 'linkedin') {
+      return (
+        <svg {...common}>
+          <path d="M4 4h16v16H4V4Z" stroke="currentColor" strokeWidth="2" />
+          <path d="M7 10v7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <path d="M7 7.2h.01" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+          <path d="M11 17v-4.2c0-2.1 3-2.3 3 0V17" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    }
+    // snapchat (simple)
+    return (
+      <svg {...common}>
+        <path d="M12 3c2.2 0 4 1.9 4 4.2 0 1.4-.3 2.2 1.2 3 .7.4 1.6.6 1.6 1.4 0 .9-1.3 1-2 1.2-.6.2-.8.9-.6 1.5.2.6.4 1.2 0 1.6-.5.5-1.5.2-2 .6-.7.5-1.1 1.5-2.2 1.5s-1.5-1-2.2-1.5c-.5-.4-1.5-.1-2-.6-.4-.4-.2-1 0-1.6.2-.6 0-1.3-.6-1.5-.7-.2-2-.3-2-1.2 0-.8.9-1 1.6-1.4C8.3 9.4 8 8.6 8 7.2 8 4.9 9.8 3 12 3Z" stroke="currentColor" strokeWidth="1.8" />
+      </svg>
+    );
+  };
 
   // ─── RSVP tracking (simple) ───────────────────────────────
   const [rsvpOpen, setRsvpOpen] = useState(false);
@@ -127,6 +261,13 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
     } catch {
       return fallback;
     }
+  };
+
+  const flashDateFixMsg = (msg) => {
+    if (!msg) return;
+    setDateFixMsg(msg);
+    if (dateFixMsgTimerRef.current) clearTimeout(dateFixMsgTimerRef.current);
+    dateFixMsgTimerRef.current = setTimeout(() => setDateFixMsg(''), 2200);
   };
 
   const rsvpCounts = useMemo(() => {
@@ -248,6 +389,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
           setCompanyContactEmailSaved(email);
           setCompanyAccounts(accounts);
           setCompanyAccountsSaved(accounts);
+          setCompanySocial(parseContactAccounts(accounts));
           setEventUrl(evUrl);
           setEventUrlSaved(evUrl);
 
@@ -273,6 +415,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
           setCompanyContactEmailSaved('');
           setCompanyAccounts('');
           setCompanyAccountsSaved('');
+          setCompanySocial(emptySocial);
           setEventUrl('');
           setEventUrlSaved('');
 
@@ -674,6 +817,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
       setCompanyContactEmailSaved(email);
       setCompanyAccounts(accounts);
       setCompanyAccountsSaved(accounts);
+      setCompanySocial(parseContactAccounts(accounts));
       setEventUrl(evUrl);
       setEventUrlSaved(evUrl);
       setInvitationMessage(invMsg);
@@ -763,26 +907,74 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
     let cancelled = false;
     (async () => {
       try {
-        const res = await adminApi.crowdsList(bookingId, 1, 5000);
+        setExistingInvitesLoading(true);
+        setExistingInvitesPage(1);
+        const res = await adminApi.crowdsList(bookingId, 1, 200);
         const list = normalizeCrowdListResponse(res);
-        if (!cancelled) setExistingInvites(list);
+        const lastPage = Number(res?.last_page) || Number(res?.meta?.last_page) || 1;
+        const total = Number(res?.total) || Number(res?.meta?.total) || list.length;
+        const perPage = Number(res?.per_page) || Number(res?.meta?.per_page) || 200;
+        if (!cancelled) {
+          setExistingInvites(list);
+          setExistingInvitesMeta({ lastPage, total, perPage });
+        }
       } catch {
-        if (!cancelled) setExistingInvites([]);
+        if (!cancelled) {
+          setExistingInvites([]);
+          setExistingInvitesMeta({ lastPage: 1, total: 0, perPage: 200 });
+        }
+      } finally {
+        if (!cancelled) setExistingInvitesLoading(false);
       }
     })();
     return () => { cancelled = true; };
   }, [bookingId]);
+
+  const loadMoreExistingInvites = useCallback(async () => {
+    if (!bookingId) return;
+    if (existingInvitesLoading) return;
+    if (existingInvitesPage >= (existingInvitesMeta.lastPage || 1)) return;
+    const nextPage = existingInvitesPage + 1;
+    setExistingInvitesLoading(true);
+    try {
+      const res = await adminApi.crowdsList(bookingId, nextPage, existingInvitesMeta.perPage || 200);
+      const list = normalizeCrowdListResponse(res);
+      const lastPage = Number(res?.last_page) || Number(res?.meta?.last_page) || existingInvitesMeta.lastPage || 1;
+      const total = Number(res?.total) || Number(res?.meta?.total) || existingInvitesMeta.total || 0;
+      const perPage = Number(res?.per_page) || Number(res?.meta?.per_page) || existingInvitesMeta.perPage || 200;
+      setExistingInvites((prev) => [...(prev || []), ...(list || [])]);
+      setExistingInvitesPage(nextPage);
+      setExistingInvitesMeta({ lastPage, total, perPage });
+    } catch {
+      // ignore
+    } finally {
+      setExistingInvitesLoading(false);
+    }
+  }, [bookingId, existingInvitesLoading, existingInvitesMeta.lastPage, existingInvitesMeta.perPage, existingInvitesMeta.total, existingInvitesPage]);
 
   useEffect(() => {
     if (!surveyOpen) return;
     let cancelled = false;
     (async () => {
       try {
-        const res = await adminApi.crowdsList(bookingId, 1, 5000);
+        setExistingInvitesLoading(true);
+        setExistingInvitesPage(1);
+        const res = await adminApi.crowdsList(bookingId, 1, 200);
         const list = normalizeCrowdListResponse(res);
-        if (!cancelled) setExistingInvites(list);
+        const lastPage = Number(res?.last_page) || Number(res?.meta?.last_page) || 1;
+        const total = Number(res?.total) || Number(res?.meta?.total) || list.length;
+        const perPage = Number(res?.per_page) || Number(res?.meta?.per_page) || 200;
+        if (!cancelled) {
+          setExistingInvites(list);
+          setExistingInvitesMeta({ lastPage, total, perPage });
+        }
       } catch {
-        if (!cancelled) setExistingInvites([]);
+        if (!cancelled) {
+          setExistingInvites([]);
+          setExistingInvitesMeta({ lastPage: 1, total: 0, perPage: 200 });
+        }
+      } finally {
+        if (!cancelled) setExistingInvitesLoading(false);
       }
     })();
     return () => { cancelled = true; };
@@ -791,15 +983,32 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
   const refreshExistingInvites = useCallback(async () => {
     if (!bookingId) return;
     try {
-      const res = await adminApi.crowdsList(bookingId, 1, 5000);
-      setExistingInvites(normalizeCrowdListResponse(res));
+      setExistingInvitesLoading(true);
+      setExistingInvitesPage(1);
+      const res = await adminApi.crowdsList(bookingId, 1, 200);
+      const list = normalizeCrowdListResponse(res);
+      const lastPage = Number(res?.last_page) || Number(res?.meta?.last_page) || 1;
+      const total = Number(res?.total) || Number(res?.meta?.total) || list.length;
+      const perPage = Number(res?.per_page) || Number(res?.meta?.per_page) || 200;
+      setExistingInvites(list);
+      setExistingInvitesMeta({ lastPage, total, perPage });
     } catch {
       /* ignore */
+    } finally {
+      setExistingInvitesLoading(false);
     }
   }, [bookingId]);
 
   const addRow = () => setRows((prev) => [...prev, emptyRow()]);
   const delRow = (idx) => setRows((prev) => prev.filter((_, i) => i !== idx));
+  const deleteRowOrReset = (idx) => {
+    if (busy) return;
+    setRows((prev) => {
+      const list = Array.isArray(prev) ? prev : [];
+      if (list.length <= 1) return [emptyRow()];
+      return list.filter((_, i) => i !== idx);
+    });
+  };
 
   const setCell = (idx, key, value) => {
     setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [key]: value } : r)));
@@ -862,6 +1071,27 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
       setTimeout(() => URL.revokeObjectURL(url), 1500);
     } catch {
       setError('تعذر تنزيل ملف HTML. تأكد أنك مسجّل دخول ثم أعد المحاولة.');
+    }
+  };
+
+  const downloadExcelTemplate = async () => {
+    try {
+      setError('');
+      const auth = authHeaders();
+      if (!auth) throw new Error('no_auth');
+      const res = await fetch(`${API_BASE}/admin/crowds/template`, {
+        headers: { Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ...auth },
+      });
+      if (!res.ok) throw new Error('template_failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'crowds_template.xlsx';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch {
+      setError('تعذر تنزيل قالب Excel. تأكد أنك مسجّل دخول ثم أعد المحاولة.');
     }
   };
 
@@ -968,6 +1198,12 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
 
   const parseExcelToRows = async (file) => {
     if (!file) return;
+    // Excel creates temporary lock files like "~$file.xlsx" while the sheet is open.
+    // These are NOT valid Excel files and will fail validation/parsing.
+    if (typeof file?.name === 'string' && file.name.startsWith('~$')) {
+      setError('هذا ملف مؤقت من Excel يبدأ بـ "~$". أغلق ملف الإكسل الأصلي ثم اختر الملف الصحيح (بدون "~$").');
+      return;
+    }
     setBusy(true);
     setError('');
     setLastCreated([]);
@@ -999,8 +1235,15 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
       setPendingExcelFile(file);
     } catch (e) {
       const msg = e?.data?.message || 'فشل قراءة ملف Excel.';
-      const details = e?.data?.errors ? JSON.stringify(e.data.errors) : '';
-      setError(details ? `${msg} — ${details}` : msg);
+      const errs = e?.data?.errors;
+      if (errs && typeof errs === 'object') {
+        const firstKey = Object.keys(errs)[0];
+        const first = firstKey ? errs[firstKey] : null;
+        const details = Array.isArray(first) ? first[0] : (typeof first === 'string' ? first : '');
+        setError(details ? `${msg} — ${details}` : msg);
+      } else {
+        setError(msg);
+      }
     } finally {
       setBusy(false);
     }
@@ -1158,25 +1401,6 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
                 </div>
               )}
             </div>
-            <div className={styles.row} style={{ marginTop: 24 }}>
-              <button
-                type="button"
-                className={`${styles.btn} ${styles.btnSecondary}`}
-                onClick={saveCompanyPhone}
-                disabled={
-                  busy || (
-                    companyPhoneSaved === String(companyPhone || '') &&
-                    companyContactLabelSaved === String(companyContactLabel || '') &&
-                    companyContactEmailSaved === String(companyContactEmail || '') &&
-                    companyAccountsSaved === String(companyAccounts || '') &&
-                    eventUrlSaved === String(eventUrl || '') &&
-                    invitationMessageSaved === String(invitationMessage || '')
-                  )
-                }
-              >
-                حفظ بيانات التواصل
-              </button>
-            </div>
           </div>
           <div className={styles.row} style={{ marginTop: 10 }}>
             <div style={{ flex: 1 }}>
@@ -1206,16 +1430,105 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
           </div>
           <div className={styles.row} style={{ marginTop: 10 }}>
             <div style={{ flex: 1 }}>
-              <p className={styles.dropTitle} style={{ marginBottom: 6 }}>حسابات (اختياري) — كل سطر حساب</p>
-              <textarea
-                className={styles.input}
-                value={companyAccounts}
-                onChange={(e) => setCompanyAccounts(e.target.value)}
-                placeholder={"Instagram: @yourname\nSnap: @yourname\nX: @yourname"}
-                disabled={busy}
-                rows={3}
-                style={{ resize: 'vertical' }}
-              />
+              <p className={styles.dropTitle} style={{ marginBottom: 6 }}>حسابات التواصل (اختياري)</p>
+              <div className={styles.socialGrid}>
+                {SOCIAL_PLATFORMS.map((p) => {
+                  const row = companySocial?.[p.key] || { username: '', url: '' };
+                  const url = String(row.url || '').trim() || (row.username ? buildSocialUrl(p.key, row.username) : '');
+                  const usernameShown = String(row.username || '').trim().replace(/^@+/, '');
+                  const linkText = usernameShown ? `@${usernameShown}` : (url ? url : '');
+                  return (
+                    <div key={p.key} className={styles.socialRow}>
+                      <div className={styles.socialHeader}>
+                        <div className={styles.socialLabel}>
+                          {url ? (
+                            <a className={styles.socialIconBtn} href={url} target="_blank" rel="noreferrer" title={`فتح ${p.label}`}>
+                              {socialIcon(p.key)}
+                            </a>
+                          ) : (
+                            <span className={styles.socialIconBtnDisabled}>{socialIcon(p.key)}</span>
+                          )}
+                          <span>{p.label}</span>
+                        </div>
+                        {url ? (
+                          <a className={styles.socialLink} href={url} target="_blank" rel="noreferrer">
+                            {linkText || 'فتح'}
+                          </a>
+                        ) : (
+                          <span className={styles.socialLinkMuted}>—</span>
+                        )}
+                      </div>
+                      <div className={styles.socialFields}>
+                        <input
+                          className={styles.input}
+                          value={row.username || ''}
+                          onChange={(e) => {
+                            const nextUsername = e.target.value;
+                            setCompanySocial((prev) => {
+                              const next = { ...(prev || emptySocial) };
+                              const prevRow = next[p.key] || { username: '', url: '' };
+                              const nextRow = { ...prevRow, username: nextUsername };
+                              // auto-fill url if empty or if it was auto-generated
+                              const autoPrev = prevRow.username ? buildSocialUrl(p.key, prevRow.username) : '';
+                              if (!String(prevRow.url || '').trim() || String(prevRow.url || '').trim() === autoPrev) {
+                                nextRow.url = nextUsername ? buildSocialUrl(p.key, nextUsername) : '';
+                              }
+                              next[p.key] = nextRow;
+                              const serialized = serializeContactAccounts(next);
+                              setCompanyAccounts(serialized);
+                              return next;
+                            });
+                          }}
+                          placeholder="يوزر (بدون @) أو اتركه فاضي"
+                          disabled={busy}
+                          dir="ltr"
+                          style={{ textAlign: 'left' }}
+                        />
+                        <input
+                          className={styles.input}
+                          value={row.url || ''}
+                          onChange={(e) => {
+                            const nextUrl = e.target.value;
+                            setCompanySocial((prev) => {
+                              const next = { ...(prev || emptySocial) };
+                              next[p.key] = { ...(next[p.key] || { username: '', url: '' }), url: nextUrl };
+                              const serialized = serializeContactAccounts(next);
+                              setCompanyAccounts(serialized);
+                              return next;
+                            });
+                          }}
+                          placeholder="رابط كامل (اختياري)"
+                          disabled={busy}
+                          dir="ltr"
+                          style={{ textAlign: 'left' }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className={styles.hint} style={{ marginTop: 6 }}>
+                اضغط على اسم اليوزر/الرابط لفتح الحساب. سيتم حفظها تلقائياً داخل ملف الدعوات وداخل الإيميل.
+              </div>
+              <div className={styles.row} style={{ marginTop: 12, justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnSecondary}`}
+                  onClick={saveCompanyPhone}
+                  disabled={
+                    busy || (
+                      companyPhoneSaved === String(companyPhone || '') &&
+                      companyContactLabelSaved === String(companyContactLabel || '') &&
+                      companyContactEmailSaved === String(companyContactEmail || '') &&
+                      companyAccountsSaved === String(companyAccounts || '') &&
+                      eventUrlSaved === String(eventUrl || '') &&
+                      invitationMessageSaved === String(invitationMessage || '')
+                    )
+                  }
+                >
+                  حفظ بيانات التواصل
+                </button>
+              </div>
             </div>
           </div>
           <div className={styles.hint} style={{ marginTop: 6 }}>
@@ -1235,6 +1548,9 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
           <div className={styles.row}>
             <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => fileRef.current?.click()} disabled={busy}>
               رفع ملف
+            </button>
+            <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={downloadExcelTemplate} disabled={busy}>
+              تحميل قالب Excel
             </button>
             <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={exportHtml} disabled={busy}>
               تحميل الدعوات (HTML)
@@ -1750,7 +2066,13 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
                       type="date"
                       value={r.entry_date}
                       onChange={(e) => {
-                        setCell(idx, 'entry_date', e.target.value);
+                        const v = e.target.value;
+                        setCell(idx, 'entry_date', v);
+                        // expiry لا يمكن أن يكون قبل entry
+                        if (rows?.[idx]?.expires_date && String(rows[idx].expires_date) < v) {
+                          setCell(idx, 'expires_date', v);
+                          flashDateFixMsg('تنبيه: تاريخ انتهاء الباركود لا يمكن أن يكون قبل تاريخ الدخول. تم ضبطه تلقائياً.');
+                        }
                         offerApplyAll(idx, 'entry_date', e.target.value, 'تاريخ الدخول');
                       }}
                     />
@@ -1793,8 +2115,14 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
                       className={`${styles.input} ${styles.smallInput}`}
                       type="date"
                       value={r.expires_date}
+                      min={r.entry_date || undefined}
                       onChange={(e) => {
-                        setCell(idx, 'expires_date', e.target.value);
+                        const v = e.target.value;
+                        const minV = rows?.[idx]?.entry_date || '';
+                        if (minV && v && v < minV) {
+                          flashDateFixMsg('تنبيه: تاريخ انتهاء الباركود لا يمكن أن يكون قبل تاريخ الدخول. تم ضبطه تلقائياً.');
+                        }
+                        setCell(idx, 'expires_date', minV && v && v < minV ? minV : v);
                         offerApplyAll(idx, 'expires_date', e.target.value, 'تاريخ انتهاء الباركود');
                       }}
                     />
@@ -1832,7 +2160,14 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
                     />
                   </td>
                   <td>
-                    <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => delRow(idx)} disabled={busy || rows.length <= 1}>حذف</button>
+                    <button
+                      type="button"
+                      className={`${styles.btn} ${styles.btnDanger}`}
+                      onClick={() => deleteRowOrReset(idx)}
+                      disabled={busy}
+                    >
+                      حذف
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -1845,7 +2180,15 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
 
         <div className={styles.footer}>
           <div className={styles.muted}>
-            {busy ? 'جاري المعالجة…' : (error ? `خطأ: ${error}` : 'بعد الحفظ سيتم توليد توكن (باركود) لكل شخص.')}
+            {busy
+              ? 'جاري المعالجة…'
+              : (error
+                ? `خطأ: ${error}`
+                : (dateFixMsg
+                  ? dateFixMsg
+                  : 'بعد الحفظ سيتم توليد توكن (باركود) لكل شخص.'
+                )
+              )}
           </div>
           <div className={styles.row} style={{ marginTop: 0 }}>
             <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={addRow} disabled={busy}>+ إضافة شخص</button>
@@ -1886,6 +2229,21 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
 
         {Array.isArray(existingInvites) && existingInvites.length > 0 && !remCreateWithInvites && (
           <div className={styles.tableWrap} style={{ marginTop: 14 }}>
+            <div className={styles.row} style={{ justifyContent: 'space-between', margin: '0 0 8px' }}>
+              <div className={styles.muted}>
+                {`المعروض: ${(existingInvites || []).length} / ${(existingInvitesMeta?.total || existingInvites.length)}`}
+              </div>
+              {existingInvitesPage < (existingInvitesMeta?.lastPage || 1) && (
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnSecondary}`}
+                  onClick={loadMoreExistingInvites}
+                  disabled={busy || existingInvitesLoading}
+                >
+                  {existingInvitesLoading ? 'جاري التحميل…' : 'تحميل المزيد'}
+                </button>
+              )}
+            </div>
             <table className={styles.table}>
               <thead>
                 <tr>

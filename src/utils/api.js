@@ -49,13 +49,19 @@ export function getToken() {
     if (!raw) return null;
     const trimmed = raw.trim();
     if (!trimmed) return null;
+    const normalizeGuard = (g) => {
+      const gg = typeof g === 'string' ? g.trim() : '';
+      // JWT الموحّد الخاص باللوحة يُستخدم دائماً مع guard=employess.
+      // أي قيم قديمة/غير متوافقة (مثل supervisor/admin_api) نطبعها إلى employess لتفادي 401.
+      return gg ? 'employess' : 'employess';
+    };
     if (trimmed.startsWith('{')) {
       const data = JSON.parse(trimmed);
       const token = typeof data?.token === 'string' ? data.token.trim() : '';
       if (!token) return null;
       return {
         token,
-        guard: typeof data?.guard === 'string' && data.guard.trim() ? data.guard.trim() : 'employess',
+        guard: normalizeGuard(data?.guard),
       };
     }
     return { token: trimmed, guard: 'employess' };
@@ -80,7 +86,8 @@ function getAuth() {
   if (!t?.token) return {};
   return {
     Authorization: `Bearer ${t.token}`,
-    'X-Guard': t.guard,
+    // للـ API المحمي بـ JWT (auth:employess) نرسل دائماً employess لتفادي اختلافات قديمة.
+    'X-Guard': 'employess',
   };
 }
 

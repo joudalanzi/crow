@@ -412,13 +412,16 @@ function proposedForEmployeeFromTaskForm(f, employeeId) {
 }
 
 /** التاريخ + الوقت (بداية/نهاية) إلزاميان قبل حفظ المهمة */
-function validateTaskDateTimeRequired(taskForm, getEmployeeLabel) {
+function validateTaskDateTimeRequired(taskForm, getEmployeeLabel, shouldRequireScheduleForEmployee) {
   const ids = Array.isArray(taskForm?.assignedEmployeeIds)
     ? taskForm.assignedEmployeeIds.filter((x) => /^\d+$/.test(String(x)))
     : [];
   const who = (id) => (typeof getEmployeeLabel === 'function' ? getEmployeeLabel(id) : `#${id}`);
   if (ids.length > 0) {
     for (const id of ids) {
+      if (typeof shouldRequireScheduleForEmployee === 'function' && !shouldRequireScheduleForEmployee(id)) {
+        continue;
+      }
       const p = proposedForEmployeeFromTaskForm(taskForm, id);
       if (!toDateOnly(p.startDate)) {
         return { ok: false, message: `حدد «من تاريخ» للموظف ${who(id)}.` };
@@ -1087,7 +1090,13 @@ export default function AdminDashboard() {
       return;
     }
     const empLabel = (uid) => (users || []).find((u) => String(u.id) === String(uid))?.name || `#${uid}`;
-    const schedCheck = validateTaskDateTimeRequired(taskForm, empLabel);
+    const requireScheduleForEmployee = (uid) => {
+      const u = (users || []).find((x) => String(x.id) === String(uid));
+      // كل الأدوار تتطلب نافذة (من/إلى) مثل الموظف، والاستثناء الوحيد: super_admin
+      const r = String(u?.role || '').toLowerCase();
+      return r !== 'super_admin';
+    };
+    const schedCheck = validateTaskDateTimeRequired(taskForm, empLabel, requireScheduleForEmployee);
     if (!schedCheck.ok) {
       alert(schedCheck.message);
       return;
@@ -1127,7 +1136,10 @@ export default function AdminDashboard() {
       setTaskEmployeeClickHint(preCheck.message || 'موظف غير متاح في هذه الفترة.');
       return;
     }
-    const firstWin = employeeIds.length ? proposedForEmployeeFromTaskForm(taskForm, employeeIds[0]) : null;
+    const schedEmployeeIds = employeeIds.filter((id) => requireScheduleForEmployee(id));
+    const firstWin = schedEmployeeIds.length
+      ? proposedForEmployeeFromTaskForm(taskForm, schedEmployeeIds[0])
+      : (employeeIds.length ? proposedForEmployeeFromTaskForm(taskForm, employeeIds[0]) : null);
     const apiPayload = {
       name: taskForm.name.trim(),
       description: taskForm.description?.trim() || null,
@@ -1141,8 +1153,8 @@ export default function AdminDashboard() {
       time: (firstWin?.time || taskForm.time)?.trim() || null,
       time_end: (firstWin?.timeEnd || taskForm.timeEnd)?.trim() || null,
     };
-    if (employeeIds.length > 0) {
-      apiPayload.employee_schedules = employeeIds.map((id) => {
+    if (schedEmployeeIds.length > 0) {
+      apiPayload.employee_schedules = schedEmployeeIds.map((id) => {
         const p = proposedForEmployeeFromTaskForm(taskForm, id);
         return {
           employee_id: Number(id),
@@ -2362,24 +2374,61 @@ export default function AdminDashboard() {
       alert('حدد مشرف القسم أولاً.');
       return;
     }
+    const supIdStr = String(departmentForm.supervisorId);
+    const sup =
+      (users || []).find((u) => String(u.id) === supIdStr) ||
+      (users || []).find((u) => String(u.id) === String(Number(supIdStr)));
+    const supName = sup?.name || sup?.email || '';
     if (departmentForm.id) {
-      setDepartments((prev) => prev.map((x) => (x.id === departmentForm.id ? { ...x, name: departmentForm.name } : x)));
+      setDepartments((prev) =>
+        prev.map((x) =>
+          x.id === departmentForm.id
+            ? { ...x, name: departmentForm.name, supervisorId: supIdStr, supervisorName: supName }
+            : x
+        )
+      );
       try {
-        await adminApi.updateDepartment(departmentForm.id, { name: departmentForm.name, supervisor_id: Number(departmentForm.supervisorId) });
+        const updated = await adminApi.updateDepartment(departmentForm.id, {
+          name: departmentForm.name,
+          supervisor_id: Number(departmentForm.supervisorId),
+        });
+        // السيرفر يرجع supervisor_name — نطابقه إن توفر
+        if (updated && typeof updated === 'object') {
+          const supervisorId = updated.supervisor_id != null ? String(updated.supervisor_id) : supIdStr;
+          const supervisorName = updated.supervisor_name || supName;
+          setDepartments((prev) =>
+            prev.map((x) =>
+              x.id === departmentForm.id ? { ...x, supervisorId, supervisorName } : x
+            )
+          );
+        }
       } catch (err) {
         alertApiError(err, 'فشل حفظ القسم');
         return;
       }
     } else {
       let newId = 'dept-' + Date.now();
+      let payload = null;
       try {
-        const created = await adminApi.createDepartment({ name: departmentForm.name, supervisor_id: Number(departmentForm.supervisorId) });
-        newId = String(created?.id || newId);
+        const created = await adminApi.createDepartment({
+          name: departmentForm.name,
+          supervisor_id: Number(departmentForm.supervisorId),
+        });
+        payload = created && typeof created === 'object' ? created : null;
+        newId = String(payload?.id || created?.id || newId);
       } catch (err) {
         alertApiError(err, 'فشل إضافة القسم');
         return;
       }
-      setDepartments((prev) => [...prev, { id: newId, name: departmentForm.name, supervisorId: String(departmentForm.supervisorId) }]);
+      setDepartments((prev) => [
+        ...prev,
+        {
+          id: newId,
+          name: departmentForm.name,
+          supervisorId: payload?.supervisor_id != null ? String(payload.supervisor_id) : supIdStr,
+          supervisorName: payload?.supervisor_name || supName,
+        },
+      ]);
     }
     setDepartmentForm(null);
   };
@@ -2830,6 +2879,15 @@ export default function AdminDashboard() {
     return r ? (r.display_name_ar || r.description || r.name) : (ROLE_LABELS[id] || id);
   };
 
+  // توكيل المهمة: فلترة المستخدمين بحسب دور الجلسة الحالية
+  const isAssignableByCurrentRole = (u) => {
+    const r = String(u?.role || '').toLowerCase();
+    // المطلوب: إظهار الجميع في التوكيل، مع استثناء (admin + super_admin) فقط
+    if (r === 'super_admin') return false;
+    if (r === 'admin') return false;
+    return true;
+  };
+
   const visibleRoles = useMemo(
     () => (roles || []).filter((r) => r && r.name !== 'super_admin' && String(r.id) !== 'super_admin'),
     [roles]
@@ -3225,11 +3283,11 @@ export default function AdminDashboard() {
                   )}
                 </label>
                 <label className={styles.field}>
-                  <span>ملاحظات / رسالة</span>
+                  <span>احتياجات العميل</span>
                   <textarea
                     value={bookingForm.message || ''}
                     onChange={(e) => setBookingForm((f) => ({ ...f, message: e.target.value }))}
-                    placeholder="ملاحظات إضافية..."
+                    placeholder="احتياجات العميل (اختياري)"
                     rows={3}
                     style={{ width: '100%', fontFamily: 'inherit', fontSize: '0.95rem', padding: '0.65rem 1rem', border: '1px solid var(--border-light)', borderRadius: 'var(--radius)', resize: 'none', boxSizing: 'border-box' }}
                   />
@@ -3398,16 +3456,10 @@ export default function AdminDashboard() {
                             className={styles.secondaryBtn}
                             style={{ padding: '0.2rem 0.55rem', borderRadius: '999px', fontSize: '0.8rem' }}
                             onClick={() => {
-                              const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
                               const q = (taskEmployeeSearch || '').trim().toLowerCase();
                               const excludeId = taskForm.id && /^\d+$/.test(String(taskForm.id)) ? taskForm.id : null;
                               const visible = (users || [])
-                                .filter((u) => {
-                                  const hasDept = u.departmentId != null && String(u.departmentId).trim() !== '';
-                                  if (!hasDept) return false;
-                                  if (!deptSelected) return true;
-                                  return taskForm.departmentIds.includes(String(u.departmentId || ''));
-                                })
+                                .filter(isAssignableByCurrentRole)
                                 .filter((u) => {
                                   if (!q) return true;
                                   return (
@@ -3417,12 +3469,14 @@ export default function AdminDashboard() {
                                 })
                                 .filter((u) => {
                                   const sid = String(u.id);
+                                  const r = String(u.role || '').toLowerCase();
+                                  const requiresSchedule = r !== 'super_admin';
                                   const sim = {
                                     ...taskForm,
                                     assignedEmployeeIds: [...(taskForm.assignedEmployeeIds || []), sid],
                                     employeeSchedules: {
                                       ...(taskForm.employeeSchedules || {}),
-                                      [sid]: defaultEmployeeScheduleRow(taskForm),
+                                      ...(requiresSchedule ? { [sid]: defaultEmployeeScheduleRow(taskForm) } : {}),
                                     },
                                   };
                                   return isEmployeeAvailableForWindow(
@@ -3439,6 +3493,10 @@ export default function AdminDashboard() {
                                 const next = Array.from(new Set([...prev, ...visible]));
                                 const sched = { ...(f.employeeSchedules || {}) };
                                 visible.forEach((vid) => {
+                                  const u = (users || []).find((x) => String(x.id) === String(vid));
+                                  const r = String(u?.role || '').toLowerCase();
+                                  const requiresSchedule = r !== 'super_admin';
+                                  if (!requiresSchedule) return;
                                   if (!sched[vid]) sched[vid] = defaultEmployeeScheduleRow(f);
                                 });
                                 return { ...f, assignedEmployeeIds: next, assignedEmployeeId: next[0] || null, employeeSchedules: sched };
@@ -3488,6 +3546,7 @@ export default function AdminDashboard() {
                           }}
                         >
                           {(users || [])
+                            .filter(isAssignableByCurrentRole)
                             .filter((u) => {
                               if (!taskEmployeeSearch?.trim()) return true;
                               const q = taskEmployeeSearch.trim().toLowerCase();
@@ -3496,17 +3555,8 @@ export default function AdminDashboard() {
                                 (u.email && String(u.email).toLowerCase().includes(q))
                               );
                             })
-                            .filter((u) => {
-                              const hasDept = u.departmentId != null && String(u.departmentId).trim() !== '';
-                              if (!hasDept) return false;
-                              const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
-                              if (!deptSelected) return true;
-                              return taskForm.departmentIds.includes(String(u.departmentId || ''));
-                            })
                             .map((u) => {
                               const isSelected = Array.isArray(taskForm.assignedEmployeeIds) && taskForm.assignedEmployeeIds.includes(String(u.id));
-                              const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
-                              const inDept = deptSelected && taskForm.departmentIds.includes(String(u.departmentId || ''));
                               const rWin = isEmployeeAvailableForWindow(
                                 String(u.id),
                                 proposedForEmployeeFromTaskForm(taskForm, u.id),
@@ -3530,7 +3580,7 @@ export default function AdminDashboard() {
                                     alignItems: 'center',
                                     gap: '0.35rem',
                                     padding: '0.35rem 0.5rem',
-                                    opacity: !deptSelected || inDept ? 1 : 0.55,
+                                    opacity: 1,
                                     borderRadius: 6,
                                     border: '1px solid var(--border-light, #e2e8f0)',
                                     cursor: blockSelect ? 'not-allowed' : 'pointer',
@@ -3557,7 +3607,9 @@ export default function AdminDashboard() {
                                         const next = checked ? Array.from(new Set([...prev, id])) : prev.filter((x) => x !== id);
                                         const sched = { ...(f.employeeSchedules || {}) };
                                         if (checked) {
-                                          if (!sched[id]) sched[id] = defaultEmployeeScheduleRow(f);
+                                          const r = String(u.role || '').toLowerCase();
+                                          const requiresSchedule = r !== 'super_admin';
+                                          if (requiresSchedule && !sched[id]) sched[id] = defaultEmployeeScheduleRow(f);
                                         } else {
                                           delete sched[id];
                                         }
@@ -3592,12 +3644,17 @@ export default function AdminDashboard() {
                     )}
                   </div>
                 </label>
-                {Array.isArray(taskForm.assignedEmployeeIds) && taskForm.assignedEmployeeIds.length > 0 && (
+                {Array.isArray(taskForm.assignedEmployeeIds) &&
+                  taskForm.assignedEmployeeIds.filter((eid) => {
+                    const u = (users || []).find((x) => String(x.id) === String(eid));
+                    const r = String(u?.role || '').toLowerCase();
+                    return r !== 'super_admin';
+                  }).length > 0 && (
                   <div className={styles.taskPerEmployeeScheduleWrap}>
                     <span className={styles.taskPerEmployeeScheduleTitle}>
                       التواريخ والأوقات لكل موظف{' '}
                       <span style={{ fontWeight: 400, fontSize: '0.85rem', color: 'var(--text-secondary, #64748b)' }}>
-                        (مطلوب: من/إلى تاريخ ومن/إلى وقت)
+                        (مطلوب: من/إلى تاريخ ومن/إلى وقت — باستثناء مدير عام فقط)
                       </span>
                     </span>
                     <div className={styles.tableWrap} style={{ overflowX: 'auto' }}>
@@ -3612,7 +3669,13 @@ export default function AdminDashboard() {
                           </tr>
                         </thead>
                         <tbody>
-                          {taskForm.assignedEmployeeIds.map((eid) => {
+                          {taskForm.assignedEmployeeIds
+                            .filter((eid) => {
+                              const u = (users || []).find((x) => String(x.id) === String(eid));
+                              const r = String(u?.role || '').toLowerCase();
+                              return r !== 'super_admin';
+                            })
+                            .map((eid) => {
                             const u = (users || []).find((x) => String(x.id) === String(eid));
                             const row =
                               taskForm.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(taskForm);
@@ -3940,6 +4003,10 @@ export default function AdminDashboard() {
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>التاريخ</span><span>{selectedBooking.date}</span></div>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الوقت</span><span>{selectedBooking.time || '–'}</span></div>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الخدمة</span><span>{selectedBooking.subject}</span></div>
+                      <div className={styles.bookingInfoItemFull}>
+                        <span className={styles.bookingInfoLabel}>احتياجات العميل</span>
+                        <span style={{ whiteSpace: 'pre-wrap' }}>{selectedBooking.message || '–'}</span>
+                      </div>
                       <div className={styles.bookingInfoItem}>
                         <span className={styles.bookingInfoLabel}>الحالة</span>
                         <span className={styles.bookingStatusDetailRow}>

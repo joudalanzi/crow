@@ -543,9 +543,10 @@ export function AppDataProvider({ children }) {
     }
     // جلب قائمة الموظفين من /admin/employees
     // - السوبر أدمن دائماً مسموح له.
-    // - للأدوار الأخرى لا نستدعي الـ API إلا إذا كان عنده users.view فعلياً.
-    // هذا يمنع إرسال طلبات تؤدي إلى 403 عندما تُلغى الصلاحية من لوحة الأدوار.
-    if (role === 'super_admin' || (role !== 'supervisor' && hasPermission('users.view'))) {
+    // - أي دور لديه users.view (بما فيه المشرف) يجلب الكل من admin/employees.
+    // - عند عدم توفر الصلاحية (أو فشل الجلب) للمشرف: نستخدم directory كبديل.
+    const canFetchEmployeesFromAdmin = role === 'super_admin' || hasPermission('users.view');
+    if (canFetchEmployeesFromAdmin) {
       try {
         const empsRes = await adminApi.employees({ all: true });
         const eList = empsRes?.data || (Array.isArray(empsRes) ? empsRes : []);
@@ -559,11 +560,13 @@ export function AppDataProvider({ children }) {
         const list = depsRes?.data || depsRes;
         if (Array.isArray(list)) setData((d) => ({ ...d, departments: list.map(mapApiDepartment) }));
       } catch (_) {}
-      try {
-        const empsRes = await supervisorApi.directoryEmployees();
-        const list = empsRes?.data || empsRes;
-        if (Array.isArray(list)) setData((d) => ({ ...d, users: list.map(mapApiEmployee) }));
-      } catch (_) {}
+      if (!canFetchEmployeesFromAdmin) {
+        try {
+          const empsRes = await supervisorApi.directoryEmployees();
+          const list = empsRes?.data || empsRes;
+          if (Array.isArray(list)) setData((d) => ({ ...d, users: list.map(mapApiEmployee) }));
+        } catch (_) {}
+      }
     }
     if (role === 'super_admin' || hasPermission('products.view')) {
       try {

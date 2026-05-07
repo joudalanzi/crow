@@ -33,7 +33,7 @@ function Contact() {
     }
   };
 
-  const isReady = form.name.trim() && form.mobile.trim();
+  const isReady = form.name.trim() && form.mobile.trim() && form.service.trim();
 
   const validate = () => {
     const e = {};
@@ -47,6 +47,7 @@ function Contact() {
         e.mobile = 'يرجى إدخال رقم جوال سعودي بصيغة 05xxxxxxxx أو +9665xxxxxxxx';
       }
     }
+    if (!form.service.trim()) e.service = 'الخدمة مطلوبة';
     if (form.dateFrom && form.dateTo && form.dateFrom > form.dateTo) e.dateTo = 'تاريخ النهاية يجب أن يكون بعد البداية';
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -197,6 +198,7 @@ function Contact() {
                   );
                 })}
               </select>
+              {errors.service && <span className={styles.error}>{errors.service}</span>}
             </label>
             <label className={styles.label}>
               <span className={styles.labelText}>التاريخ (من — إلى)</span>

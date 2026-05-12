@@ -127,6 +127,85 @@
   font-weight: 900;
 }
 
+.invSearchRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 14px;
+  margin: 0 0 10px;
+}
+
+.invSearchLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 900;
+  min-width: 240px;
+}
+
+.invSearchInput {
+  width: min(420px, 100%);
+  padding: 0.55rem 0.75rem;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5e7eb;
+  font-weight: 800;
+  outline: none;
+}
+
+.invSearchClear {
+  padding: 0.5rem 0.9rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.invSearchHint {
+  color: rgba(229, 231, 235, 0.65);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.invPager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin: 0 0 10px;
+}
+
+.invPagerBtn {
+  padding: 0.5rem 0.9rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.invPagerBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.invPagerHint {
+  color: rgba(229, 231, 235, 0.65);
+  font-size: 12px;
+  font-weight: 800;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

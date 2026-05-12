@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { adminApi, normalizeCrowdListResponse } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
@@ -18,12 +18,17 @@ export default function AttendanceDashboardPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const bookingId = params.get('booking_id') || '';
+  const [invitationIdQuery, setInvitationIdQuery] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [rows, setRows] = useState([]); // scan attempts (latest first)
   const [invitations, setInvitations] = useState([]); // all invited for booking
   const [stats, setStats] = useState({ total: 0, allowed: 0, rejected: 0, invited: 0, scanned: 0 });
+  const [invPage, setInvPage] = useState(1);
+  const [invPageLoading, setInvPageLoading] = useState(false);
+  const [invPageMeta, setInvPageMeta] = useState({ lastPage: 1, total: 0, perPage: 200 });
+  const invPagesCacheRef = useRef(new Map()); // page -> { list, meta }
   const [projects, setProjects] = useState([]);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [projectsError, setProjectsError] = useState('');
@@ -78,30 +83,69 @@ export default function AttendanceDashboardPage() {
 
   // عند اختيار مشروع: اعرض كل الدعوات (حتى قبل المسح)
   useEffect(() => {
-    let cancelled = false;
     if (!canUse || !bookingId) {
       setInvitations([]);
       setStats((s) => ({ ...s, invited: 0, scanned: 0 }));
+      setInvPage(1);
+      setInvPageMeta({ lastPage: 1, total: 0, perPage: 200 });
+      try {
+        invPagesCacheRef.current.clear();
+      } catch (_) {}
       return;
     }
+    setInvPage(1);
+    try {
+      invPagesCacheRef.current.clear();
+    } catch (_) {}
+  }, [bookingId, canUse]);
+
+  // Pagination: load invitations page
+  useEffect(() => {
+    let cancelled = false;
+    if (!canUse || !bookingId) return;
+
+    // Fast path: cache hit (e.g. الضغط على "السابق" يرجع فوراً بدون طلب)
+    try {
+      const cached = invPagesCacheRef.current.get(Number(invPage));
+      if (cached && Array.isArray(cached.list)) {
+        setInvitations(cached.list);
+        if (cached.meta && typeof cached.meta === 'object') setInvPageMeta(cached.meta);
+        setInvPageLoading(false);
+        return () => {
+          cancelled = true;
+        };
+      }
+    } catch (_) {}
+
+    setInvPageLoading(true);
     adminApi
-      .crowdsList(bookingId, 1, 500)
+      .crowdsList(bookingId, invPage, invPageMeta.perPage || 200)
       .then((res) => {
         if (cancelled) return;
         const list = normalizeCrowdListResponse(res);
         setInvitations(list);
         const scanned = list.filter((x) => x?.checked_in_at || (Number(x?.scan_count) || 0) > 0).length;
-        setStats((s) => ({ ...s, invited: list.length, scanned }));
+        const lastPage = Number(res?.last_page) || Number(res?.meta?.last_page) || invPageMeta.lastPage || 1;
+        const total = Number(res?.total) || Number(res?.meta?.total) || invPageMeta.total || list.length;
+        const perPage = Number(res?.per_page) || Number(res?.meta?.per_page) || invPageMeta.perPage || 200;
+        setStats((s) => ({ ...s, invited: total || list.length, scanned }));
+        const meta = { lastPage, total, perPage };
+        setInvPageMeta(meta);
+        try {
+          invPagesCacheRef.current.set(Number(invPage), { list, meta });
+        } catch (_) {}
       })
       .catch(() => {
         if (cancelled) return;
         setInvitations([]);
-        setStats((s) => ({ ...s, invited: 0, scanned: 0 }));
+      })
+      .finally(() => {
+        if (!cancelled) setInvPageLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [bookingId, canUse]);
+  }, [bookingId, canUse, invPage, invPageMeta.perPage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,6 +204,24 @@ export default function AttendanceDashboardPage() {
     }
     navigate(`/admin/attendance?booking_id=${encodeURIComponent(String(next))}`);
   };
+
+  const displayedInvitations = useMemo(() => {
+    const q = String(invitationIdQuery || '').trim();
+    if (!bookingId) return [];
+    if (!q) return invitations || [];
+    return (invitations || []).filter((inv) => String(inv?.id ?? '').includes(q));
+  }, [bookingId, invitations, invitationIdQuery]);
+
+  const lastAttemptByInvitationId = useMemo(() => {
+    const m = new Map();
+    (rows || []).forEach((r) => {
+      const k = r?.crowd_invitation_id != null ? String(r.crowd_invitation_id) : '';
+      if (!k) return;
+      // rows comes "latest first" عادةً؛ أول قيمة هي الأحدث
+      if (!m.has(k)) m.set(k, r);
+    });
+    return m;
+  }, [rows]);
 
   return (
     <div className={styles.wrap} dir="rtl">
@@ -302,8 +364,57 @@ export default function AttendanceDashboardPage() {
       )}
 
       {!loading && !error && (
-        <div className={styles.tableWrap}>
-          <table className={styles.table}>
+        <>
+          {bookingId && (
+            <div className={styles.invSearchRow}>
+              <label className={styles.invSearchLabel}>
+                <span>بحث بـ ID الدعوة</span>
+                <input
+                  className={styles.invSearchInput}
+                  type="text"
+                  inputMode="numeric"
+                  value={invitationIdQuery}
+                  onChange={(e) => setInvitationIdQuery(e.target.value)}
+                  placeholder="مثال: 123"
+                />
+              </label>
+              {!!invitationIdQuery.trim() && (
+                <button
+                  type="button"
+                  className={styles.invSearchClear}
+                  onClick={() => setInvitationIdQuery('')}
+                >
+                  مسح
+                </button>
+              )}
+              <div className={styles.invSearchHint}>
+                {`الصفحة: ${invPage} / ${invPageMeta.lastPage} · المعروض: ${displayedInvitations.length} / ${invPageMeta.total || invitations.length}`}
+              </div>
+            </div>
+          )}
+          {bookingId && invPageMeta.lastPage > 1 && (
+            <div className={styles.invPager}>
+              <button
+                type="button"
+                className={styles.invPagerBtn}
+                onClick={() => setInvPage((p) => Math.max(1, p - 1))}
+                disabled={invPageLoading || invPage <= 1}
+              >
+                السابق
+              </button>
+              <button
+                type="button"
+                className={styles.invPagerBtn}
+                onClick={() => setInvPage((p) => Math.min(invPageMeta.lastPage || 1, p + 1))}
+                disabled={invPageLoading || invPage >= (invPageMeta.lastPage || 1)}
+              >
+                التالي
+              </button>
+              {invPageLoading && <span className={styles.invPagerHint}>جاري التحميل…</span>}
+            </div>
+          )}
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
             <thead>
               <tr>
                 <th>ID</th>
@@ -318,9 +429,16 @@ export default function AttendanceDashboardPage() {
             </thead>
             <tbody>
               {bookingId && invitations.length > 0 ? (
-                invitations.map((inv) => {
+                displayedInvitations.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className={styles.mutedCell}>
+                      لا توجد دعوة بهذا الرقم.
+                    </td>
+                  </tr>
+                ) : (
+                  displayedInvitations.map((inv) => {
                   const invId = inv?.id;
-                  const last = (rows || []).find((r) => String(r?.crowd_invitation_id) === String(invId));
+                  const last = invId != null ? lastAttemptByInvitationId.get(String(invId)) : null;
                   const scanned = Boolean(inv?.checked_in_at) || (Number(inv?.scan_count) || 0) > 0;
                   const statusOk = last ? Boolean(last.ok) : scanned;
                   const statusLabel = last
@@ -351,7 +469,8 @@ export default function AttendanceDashboardPage() {
                       <td>{fmt(when)}</td>
                     </tr>
                   );
-                })
+                  })
+                )
               ) : rows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className={styles.mutedCell}>
@@ -382,8 +501,9 @@ export default function AttendanceDashboardPage() {
                 ))
               )}
             </tbody>
-          </table>
-        </div>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );

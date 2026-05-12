@@ -113,7 +113,7 @@ export default function BookingRegistryTab() {
       hasPermission('bookings.viewAssigned') ||
       hasPermission('bookings.registry')
     ) {
-      refreshBookingsFromAPI?.();
+      refreshBookingsFromAPI?.({ forRegistry: true });
     }
   }, [refreshBookingsFromAPI, hasPermission]);
 

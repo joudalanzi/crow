@@ -57,7 +57,12 @@ export function mapApiBooking(b) {
   };
 }
 function mapApiDepartment(d) {
-  return { id: String(d.id), name: d.name || '' };
+  return {
+    id: String(d.id),
+    name: d.name || '',
+    supervisorId: d.supervisor_id != null ? String(d.supervisor_id) : null,
+    supervisorName: d.supervisor_name || '',
+  };
 }
 function mapApiEmployee(e) {
   const role =
@@ -496,7 +501,7 @@ export function AppDataProvider({ children }) {
   }, [data]);
 
   /** تحديث قائمة المشاريع (الحجوزات) فقط — أسرع من refreshFromAPI الكامل بعد حفظ مشروع. */
-  const refreshBookingsFromAPI = useCallback(async () => {
+  const refreshBookingsFromAPI = useCallback(async (opts = {}) => {
     const tokenData = getToken();
     if (!tokenData?.token) return;
     if (typeof window !== 'undefined' && window.location.pathname.includes('/admin/login')) return;
@@ -508,7 +513,13 @@ export function AppDataProvider({ children }) {
       return;
     }
     try {
-      const bookingsRes = await adminApi.bookings({ perPage: 500, page: 1 });
+      const wantsRegistryScope = !!opts?.forRegistry;
+      const canRegistry = hasPermission('bookings.registry');
+      const bookingsRes = await adminApi.bookings({
+        perPage: 500,
+        page: 1,
+        forRegistry: wantsRegistryScope && canRegistry,
+      });
       const bList = bookingsRes?.data ?? (Array.isArray(bookingsRes) ? bookingsRes : []);
       if (Array.isArray(bList)) {
         setData((d) => ({ ...d, bookings: bList.map(mapApiBooking) }));
@@ -532,9 +543,10 @@ export function AppDataProvider({ children }) {
     }
     // جلب قائمة الموظفين من /admin/employees
     // - السوبر أدمن دائماً مسموح له.
-    // - للأدوار الأخرى لا نستدعي الـ API إلا إذا كان عنده users.view فعلياً.
-    // هذا يمنع إرسال طلبات تؤدي إلى 403 عندما تُلغى الصلاحية من لوحة الأدوار.
-    if (role === 'super_admin' || (role !== 'supervisor' && hasPermission('users.view'))) {
+    // - أي دور لديه users.view (بما فيه المشرف) يجلب الكل من admin/employees.
+    // - عند عدم توفر الصلاحية (أو فشل الجلب) للمشرف: نستخدم directory كبديل.
+    const canFetchEmployeesFromAdmin = role === 'super_admin' || hasPermission('users.view');
+    if (canFetchEmployeesFromAdmin) {
       try {
         const empsRes = await adminApi.employees({ all: true });
         const eList = empsRes?.data || (Array.isArray(empsRes) ? empsRes : []);
@@ -548,11 +560,13 @@ export function AppDataProvider({ children }) {
         const list = depsRes?.data || depsRes;
         if (Array.isArray(list)) setData((d) => ({ ...d, departments: list.map(mapApiDepartment) }));
       } catch (_) {}
-      try {
-        const empsRes = await supervisorApi.directoryEmployees();
-        const list = empsRes?.data || empsRes;
-        if (Array.isArray(list)) setData((d) => ({ ...d, users: list.map(mapApiEmployee) }));
-      } catch (_) {}
+      if (!canFetchEmployeesFromAdmin) {
+        try {
+          const empsRes = await supervisorApi.directoryEmployees();
+          const list = empsRes?.data || empsRes;
+          if (Array.isArray(list)) setData((d) => ({ ...d, users: list.map(mapApiEmployee) }));
+        } catch (_) {}
+      }
     }
     if (role === 'super_admin' || hasPermission('products.view')) {
       try {

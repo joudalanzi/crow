@@ -7,6 +7,7 @@ import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS, ALL_PER
 import { adminApi, employeeApi, supervisorApi, superAdminApi, getToken } from '../utils/api';
 import {
   deriveBookingLastUpdates,
+  deriveBookingLastUpdateAt,
   formatRelativeTimeAr,
   getBookingStatusLabel,
   bookingStatusBadgeClass,
@@ -30,6 +31,8 @@ function getTabs(role, permissions = {}) {
       label: has('bookings.view') ? 'المشاريع' : 'مشاريعي',
     });
   }
+  // خدمات نموذج الحجز (قائمة مستقلة)
+  if (has('booking_services.view'))    tabs.push({ id: 'bookingServices', label: 'خدمات الحجز' });
   if (has('services.view'))    tabs.push({ id: 'services', label: 'إدارة الفعاليات والخدمات' });
   if (has('blog.view'))        tabs.push({ id: 'blog',     label: 'إدارة المدونة' });
   if (has('departments.view')) tabs.push({ id: 'departments', label: 'الأقسام' });
@@ -409,13 +412,16 @@ function proposedForEmployeeFromTaskForm(f, employeeId) {
 }
 
 /** التاريخ + الوقت (بداية/نهاية) إلزاميان قبل حفظ المهمة */
-function validateTaskDateTimeRequired(taskForm, getEmployeeLabel) {
+function validateTaskDateTimeRequired(taskForm, getEmployeeLabel, shouldRequireScheduleForEmployee) {
   const ids = Array.isArray(taskForm?.assignedEmployeeIds)
     ? taskForm.assignedEmployeeIds.filter((x) => /^\d+$/.test(String(x)))
     : [];
   const who = (id) => (typeof getEmployeeLabel === 'function' ? getEmployeeLabel(id) : `#${id}`);
   if (ids.length > 0) {
     for (const id of ids) {
+      if (typeof shouldRequireScheduleForEmployee === 'function' && !shouldRequireScheduleForEmployee(id)) {
+        continue;
+      }
       const p = proposedForEmployeeFromTaskForm(taskForm, id);
       if (!toDateOnly(p.startDate)) {
         return { ok: false, message: `حدد «من تاريخ» للموظف ${who(id)}.` };
@@ -596,6 +602,9 @@ export default function AdminDashboard() {
   const [bookingForm, setBookingForm] = useState(null);
   const [bookingSaveLoading, setBookingSaveLoading] = useState(false);
   const bookingSaveInFlight = useRef(false);
+  // خدمات نموذج الحجز (مستقلة عن خدمات الرئيسية)
+  const [bookingServiceOptions, setBookingServiceOptions] = useState([]);
+  const [bookingServiceForm, setBookingServiceForm] = useState(null); // { id, title, is_active }
   const [serviceForm, setServiceForm] = useState(null);
   const [articleForm, setArticleForm] = useState(null);
   const [departmentForm, setDepartmentForm] = useState(null);
@@ -638,9 +647,12 @@ export default function AdminDashboard() {
     lastPage: 1,
     error: null,
   });
+  const [openedNotificationId, setOpenedNotificationId] = useState(null);
   /** عدد إشعارات النشاط بعد آخر فتح لقائمة الإشعارات (من السيرفر) */
   const [notificationsUnread, setNotificationsUnread] = useState(0);
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
+  const [dateFixMsg, setDateFixMsg] = useState('');
+  const dateFixMsgTimerRef = useRef(null);
   const bookingDetailsRef = useRef(null);
   const serviceFileRef = useRef(null);
   const articleFileRef = useRef(null);
@@ -654,6 +666,13 @@ export default function AdminDashboard() {
       setActiveTab(sidebarTabIds[0]);
     }
   }, [sidebarTabIds, activeTab]);
+
+  const flashDateFixMsg = (msg) => {
+    if (!msg) return;
+    setDateFixMsg(msg);
+    if (dateFixMsgTimerRef.current) clearTimeout(dateFixMsgTimerRef.current);
+    dateFixMsgTimerRef.current = setTimeout(() => setDateFixMsg(''), 2200);
+  };
 
   // فتح تبويب محدد عبر /admin?tab=projects
   useEffect(() => {
@@ -710,9 +729,13 @@ export default function AdminDashboard() {
   const canCrowdsManage = hasPermission('crowds.manage');
 
   const handleNotificationOpen = async (n) => {
+    // فتح/إغلاق التفاصيل بالضغط على البطاقة
+    setOpenedNotificationId((prev) => (String(prev) === String(n.id) ? null : n.id));
+
+    // أول فتح لإشعار غير مقروء: علّمه كمقروء
     if (!getToken() || n.is_read) return;
     try {
-      await adminApi.markNotificationRead(n.id);
+      // تفعيـل فوري بالواجهة (بدون انتظار الشبكة)
       setNotificationsFeed((s) => ({
         ...s,
         items: s.items.map((x) =>
@@ -720,6 +743,8 @@ export default function AdminDashboard() {
         ),
       }));
       setNotificationsUnread((c) => Math.max(0, c - 1));
+
+      await adminApi.markNotificationRead(n.id);
     } catch (_) {
       /* ignore */
     }
@@ -1051,16 +1076,31 @@ export default function AdminDashboard() {
 
   const saveTask = async () => {
     if (!taskForm?.name?.trim()) {
-      alert('أدخل اسماً للمهمة قبل الحفظ.');
+      alert('الرجاء وضع أو اختيار اسم للمهمة');
+      return;
+    }
+    const employeeIdsRaw = Array.isArray(taskForm.assignedEmployeeIds) ? taskForm.assignedEmployeeIds : [];
+    const employeeIds = employeeIdsRaw.filter((x) => /^\d+$/.test(String(x)));
+    const primaryEmployeeIdFallback =
+      taskForm.assignedEmployeeId && /^\d+$/.test(String(taskForm.assignedEmployeeId))
+        ? String(taskForm.assignedEmployeeId)
+        : null;
+    if (employeeIds.length === 0 && !primaryEmployeeIdFallback) {
+      alert('لا يمكن حفظ مهمة بدون موظف. اختر موظفاً واحداً على الأقل ثم احفظ.');
       return;
     }
     const empLabel = (uid) => (users || []).find((u) => String(u.id) === String(uid))?.name || `#${uid}`;
-    const schedCheck = validateTaskDateTimeRequired(taskForm, empLabel);
+    const requireScheduleForEmployee = (uid) => {
+      const u = (users || []).find((x) => String(x.id) === String(uid));
+      // كل الأدوار تتطلب نافذة (من/إلى) مثل الموظف، والاستثناء الوحيد: super_admin
+      const r = String(u?.role || '').toLowerCase();
+      return r !== 'super_admin';
+    };
+    const schedCheck = validateTaskDateTimeRequired(taskForm, empLabel, requireScheduleForEmployee);
     if (!schedCheck.ok) {
       alert(schedCheck.message);
       return;
     }
-    const employeeIds = Array.isArray(taskForm.assignedEmployeeIds) ? taskForm.assignedEmployeeIds.filter((x) => /^\d+$/.test(String(x))) : [];
     const primaryEmployeeId =
       employeeIds.length > 0
         ? Number(employeeIds[0])
@@ -1096,7 +1136,10 @@ export default function AdminDashboard() {
       setTaskEmployeeClickHint(preCheck.message || 'موظف غير متاح في هذه الفترة.');
       return;
     }
-    const firstWin = employeeIds.length ? proposedForEmployeeFromTaskForm(taskForm, employeeIds[0]) : null;
+    const schedEmployeeIds = employeeIds.filter((id) => requireScheduleForEmployee(id));
+    const firstWin = schedEmployeeIds.length
+      ? proposedForEmployeeFromTaskForm(taskForm, schedEmployeeIds[0])
+      : (employeeIds.length ? proposedForEmployeeFromTaskForm(taskForm, employeeIds[0]) : null);
     const apiPayload = {
       name: taskForm.name.trim(),
       description: taskForm.description?.trim() || null,
@@ -1110,8 +1153,8 @@ export default function AdminDashboard() {
       time: (firstWin?.time || taskForm.time)?.trim() || null,
       time_end: (firstWin?.timeEnd || taskForm.timeEnd)?.trim() || null,
     };
-    if (employeeIds.length > 0) {
-      apiPayload.employee_schedules = employeeIds.map((id) => {
+    if (schedEmployeeIds.length > 0) {
+      apiPayload.employee_schedules = schedEmployeeIds.map((id) => {
         const p = proposedForEmployeeFromTaskForm(taskForm, id);
         return {
           employee_id: Number(id),
@@ -2084,6 +2127,65 @@ export default function AdminDashboard() {
     }
   };
 
+  // ─── خدمات نموذج الحجز (قائمة مستقلة) ───────────────────────────────
+  const openBookingServiceTab = async () => {
+    try {
+      const res = await adminApi.bookingServices();
+      const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
+      setBookingServiceOptions(list);
+    } catch (err) {
+      alertApiError(err, 'فشل تحميل خدمات الحجز');
+    }
+  };
+  useEffect(() => {
+    if (activeTab === 'bookingServices' && hasPermission('booking_services.view')) {
+      void openBookingServiceTab();
+    }
+  }, [activeTab]);
+
+  const addBookingService = () => setBookingServiceForm({ id: null, title: '', departmentId: '', is_active: true });
+  const editBookingService = (x) => setBookingServiceForm({
+    id: x.id,
+    title: x.title || '',
+    departmentId: x.department_id != null ? String(x.department_id) : (x.departmentId || ''),
+    is_active: x.is_active !== false,
+  });
+  const cancelBookingServiceForm = () => setBookingServiceForm(null);
+  const saveBookingService = async () => {
+    if (!bookingServiceForm?.title?.trim()) { alert('اكتب اسم الخدمة'); return; }
+    if (!bookingServiceForm?.departmentId) { alert('اختر القسم الذي تذهب له هذه الخدمة.'); return; }
+    const payload = {
+      title: bookingServiceForm.title.trim(),
+      order: 0,
+      department_id: Number(bookingServiceForm.departmentId),
+      is_active: bookingServiceForm.is_active === true,
+    };
+    try {
+      if (bookingServiceForm.id) {
+        await adminApi.updateBookingService(bookingServiceForm.id, payload);
+        setBookingServiceOptions((prev) => prev.map((p) => (String(p.id) === String(bookingServiceForm.id) ? { ...p, ...payload } : p)));
+      } else {
+        const created = await adminApi.createBookingService(payload);
+        const id = created?.id || created?.data?.id || created?.service_id || created?.option_id || null;
+        const newId = id || String(Date.now());
+        setBookingServiceOptions((prev) => [...prev, { id: newId, ...payload }]);
+      }
+      setBookingServiceForm(null);
+    } catch (err) {
+      alertApiError(err, 'فشل حفظ خدمة الحجز');
+    }
+  };
+  const deleteBookingService = async (id) => {
+    if (!window.confirm('هل أنت متأكد من حذف هذه الخدمة من نموذج الحجز؟')) return;
+    setBookingServiceOptions((prev) => prev.filter((x) => String(x.id) !== String(id)));
+    try {
+      await adminApi.deleteBookingService(id);
+    } catch (err) {
+      alertApiError(err, 'فشل حذف خدمة الحجز');
+      void openBookingServiceTab();
+    }
+  };
+
   // Services, Articles, Gallery, VirtualEvents (unchanged logic, keep compact)
   const triggerServiceFile = () => serviceFileRef.current?.click();
   const triggerArticleFile = () => articleFileRef.current?.click();
@@ -2263,29 +2365,70 @@ export default function AdminDashboard() {
   const removeArticleImage = () => setArticleForm((f) => (f ? { ...f, image: '' } : f));
 
   // Departments (Admin only)
-  const addDepartment = () => setDepartmentForm({ id: null, name: '' });
+  const addDepartment = () => setDepartmentForm({ id: null, name: '', supervisorId: '' });
   const editDepartment = (d) => setDepartmentForm({ ...d });
   const cancelDepartmentForm = () => setDepartmentForm(null);
   const saveDepartment = async () => {
     if (!departmentForm?.name?.trim()) return;
+    if (!departmentForm?.supervisorId) {
+      alert('حدد مشرف القسم أولاً.');
+      return;
+    }
+    const supIdStr = String(departmentForm.supervisorId);
+    const sup =
+      (users || []).find((u) => String(u.id) === supIdStr) ||
+      (users || []).find((u) => String(u.id) === String(Number(supIdStr)));
+    const supName = sup?.name || sup?.email || '';
     if (departmentForm.id) {
-      setDepartments((prev) => prev.map((x) => (x.id === departmentForm.id ? { ...x, name: departmentForm.name } : x)));
+      setDepartments((prev) =>
+        prev.map((x) =>
+          x.id === departmentForm.id
+            ? { ...x, name: departmentForm.name, supervisorId: supIdStr, supervisorName: supName }
+            : x
+        )
+      );
       try {
-        await adminApi.updateDepartment(departmentForm.id, { name: departmentForm.name });
+        const updated = await adminApi.updateDepartment(departmentForm.id, {
+          name: departmentForm.name,
+          supervisor_id: Number(departmentForm.supervisorId),
+        });
+        // السيرفر يرجع supervisor_name — نطابقه إن توفر
+        if (updated && typeof updated === 'object') {
+          const supervisorId = updated.supervisor_id != null ? String(updated.supervisor_id) : supIdStr;
+          const supervisorName = updated.supervisor_name || supName;
+          setDepartments((prev) =>
+            prev.map((x) =>
+              x.id === departmentForm.id ? { ...x, supervisorId, supervisorName } : x
+            )
+          );
+        }
       } catch (err) {
         alertApiError(err, 'فشل حفظ القسم');
         return;
       }
     } else {
       let newId = 'dept-' + Date.now();
+      let payload = null;
       try {
-        const created = await adminApi.createDepartment({ name: departmentForm.name });
-        newId = String(created?.id || newId);
+        const created = await adminApi.createDepartment({
+          name: departmentForm.name,
+          supervisor_id: Number(departmentForm.supervisorId),
+        });
+        payload = created && typeof created === 'object' ? created : null;
+        newId = String(payload?.id || created?.id || newId);
       } catch (err) {
         alertApiError(err, 'فشل إضافة القسم');
         return;
       }
-      setDepartments((prev) => [...prev, { id: newId, name: departmentForm.name }]);
+      setDepartments((prev) => [
+        ...prev,
+        {
+          id: newId,
+          name: departmentForm.name,
+          supervisorId: payload?.supervisor_id != null ? String(payload.supervisor_id) : supIdStr,
+          supervisorName: payload?.supervisor_name || supName,
+        },
+      ]);
     }
     setDepartmentForm(null);
   };
@@ -2460,7 +2603,7 @@ export default function AdminDashboard() {
           return;
         }
       }
-      if (userForm.role) {
+      if (userForm.role && /^\d+$/.test(String(userForm.role))) {
         try {
           await adminApi.updateUserRole(userForm.id, userForm.role);
         } catch (roleErr) {
@@ -2468,6 +2611,9 @@ export default function AdminDashboard() {
             alert(getApiError(roleErr, 'تم حفظ بيانات الموظف لكن فشل تحديث الدور (يحتاج صلاحية مدير عام).'));
           }
         }
+      } else if (userForm.role) {
+        // لا نرسل دوراً غير رقمي للسيرفر (API يتطلب roles.id)
+        alert('تم حفظ بيانات الموظف، لكن لم يتم تحديث الدور لأن الدور المختار غير صالح. اختر دوراً من القائمة ثم احفظ.');
       }
     } else {
       // إنشاء مستخدم جديد — لا ندمج فشل تعيين الدور مع خطأ إنشاء الحساب (تجنّب إعادة المحاولة برسالة «بريد مكرر» بعد نجاح الإنشاء)
@@ -2503,7 +2649,7 @@ export default function AdminDashboard() {
         alert(msg);
         return;
       }
-      if (userForm.role) {
+      if (userForm.role && /^\d+$/.test(String(userForm.role))) {
         try {
           await adminApi.updateUserRole(newId, userForm.role);
         } catch (roleErr) {
@@ -2516,6 +2662,8 @@ export default function AdminDashboard() {
             );
           }
         }
+      } else if (userForm.role) {
+        alert('تم إنشاء الموظف، لكن لم يتم تعيين الدور لأن الدور المختار غير صالح. اختر دوراً من القائمة ثم احفظ.');
       }
       setUsers((prev) => [...prev, { id: newId, ...frontPayload, password: userForm.password }]);
     }
@@ -2659,23 +2807,49 @@ export default function AdminDashboard() {
     const isDigitsOnly = /^\d+$/.test(raw);
 
     if (isDigitsOnly) {
-      const sortedById = [...visibleBookings].sort((a, b) => Number(a.id) - Number(b.id));
-      const want = Number(raw);
-      return visibleBookings.filter((b) => {
-        if (String(b.id) === String(raw)) return true;
-        if (want >= 1 && sortedById[want - 1] && String(sortedById[want - 1].id) === String(b.id)) return true;
-        return false;
-      });
+      // بحث رقمي = معرّف المشروع فقط (تطابق تام)، بدون مطابقة "رقم الصف" في الجدول.
+      return visibleBookings.filter((b) => String(b.id) === String(raw));
     }
 
-    return visibleBookings.filter((b) => (b.subject || '').toLowerCase().includes(q));
+    return visibleBookings.filter((b) => {
+      const subject = String(b.subject || '').toLowerCase();
+      const name = String(b.name || '').toLowerCase();
+      const service = String(b.service || b.serviceTitle || '').toLowerCase();
+      return subject.includes(q) || name.includes(q) || service.includes(q);
+    });
   }, [visibleBookings, projectSearchQuery]);
 
-  /** ترتيب الصفوف حسب معرّف الحجز تصاعدياً؛ عمود id يعرض معرّف المشروع في السيرفر (نفس #في آخر التحديثات) */
-  const displayedBookings = useMemo(
-    () => [...filteredBookings].sort((a, b) => Number(a.id) - Number(b.id)),
-    [filteredBookings]
-  );
+  /** وقت آخر تحديث لكل مشروع (يستخدم للترتيب بالأحدث أولاً). */
+  const bookingLastUpdateAtById = useMemo(() => {
+    const nameOf = (id) => (users || []).find((u) => String(u.id) === String(id))?.name || id;
+    const m = new Map();
+    for (const b of filteredBookings || []) {
+      const at = deriveBookingLastUpdateAt({
+        booking: b,
+        tasks,
+        resources,
+        productSelections,
+        taskComments,
+        supportRequests,
+        users,
+        userName: nameOf,
+      });
+      m.set(String(b.id), at);
+    }
+    return m;
+  }, [filteredBookings, tasks, resources, productSelections, taskComments, supportRequests, users]);
+
+  /** ترتيب الصفوف حسب آخر تعديل (الأحدث أولاً) ثم fallback بالـ id */
+  const displayedBookings = useMemo(() => {
+    return [...(filteredBookings || [])].sort((a, b) => {
+      const aAt = bookingLastUpdateAtById.get(String(a.id));
+      const bAt = bookingLastUpdateAtById.get(String(b.id));
+      const aMs = aAt instanceof Date ? aAt.getTime() : 0;
+      const bMs = bAt instanceof Date ? bAt.getTime() : 0;
+      if (aMs !== bMs) return bMs - aMs;
+      return Number(a.id) - Number(b.id);
+    });
+  }, [filteredBookings, bookingLastUpdateAtById]);
 
   const bookingLastUpdatesById = useMemo(() => {
     const nameOf = (id) => (users || []).find((u) => String(u.id) === String(id))?.name || id;
@@ -2705,7 +2879,21 @@ export default function AdminDashboard() {
     return r ? (r.display_name_ar || r.description || r.name) : (ROLE_LABELS[id] || id);
   };
 
-  const roleOptions = (roles || []).map((r) => r.id);
+  // توكيل المهمة: فلترة المستخدمين بحسب دور الجلسة الحالية
+  const isAssignableByCurrentRole = (u) => {
+    const r = String(u?.role || '').toLowerCase();
+    // المطلوب: إظهار الجميع في التوكيل، مع استثناء (admin + super_admin) فقط
+    if (r === 'super_admin') return false;
+    if (r === 'admin') return false;
+    return true;
+  };
+
+  const visibleRoles = useMemo(
+    () => (roles || []).filter((r) => r && r.name !== 'super_admin' && String(r.id) !== 'super_admin'),
+    [roles]
+  );
+
+  const roleOptions = visibleRoles.map((r) => r.id);
 
   // ── الملف الشخصي ──────────────────────────────────────────────
   const saveProfileInfo = async () => {
@@ -2856,6 +3044,10 @@ export default function AdminDashboard() {
                   }
                   const rel = n.created_at ? formatRelativeTimeAr(n.created_at) : '';
                   const isUnread = !n.is_read;
+                  const isOpen = String(openedNotificationId) === String(n.id);
+                  const blurStyle = isUnread
+                    ? { filter: 'blur(3px)', opacity: 0.55, userSelect: 'none' }
+                    : undefined;
                   return (
                     <article
                       key={n.id}
@@ -2870,6 +3062,7 @@ export default function AdminDashboard() {
                         }
                       }}
                     >
+                      {/* نفس الشكل السابق: كل شيء ظاهر لكن محتوى الرسالة/التفاصيل مغبش حتى الضغط */}
                       <div className={styles.notificationCardTop}>
                         <span className={styles.notificationTypeBadge}>{typeLabel}</span>
                         {eventAr ? (
@@ -2882,7 +3075,11 @@ export default function AdminDashboard() {
                         )}
                       </div>
                       <h4 className={styles.notificationTitle}>{n.title}</h4>
-                      {n.body ? <p className={styles.notificationBody}>{n.body}</p> : null}
+                      {n.body ? (
+                        <p className={styles.notificationBody} style={blurStyle}>
+                          {n.body}
+                        </p>
+                      ) : null}
                       <div className={styles.notificationReadRow}>
                         <span
                           className={`${styles.notificationReadStatus} ${
@@ -2905,7 +3102,7 @@ export default function AdminDashboard() {
                           حذف من القائمة
                         </button>
                       </div>
-                      <dl className={styles.notificationMeta}>
+                      <dl className={styles.notificationMeta} style={blurStyle}>
                         <div>
                           <dt>من</dt>
                           <dd>{n.actor_name || '—'}</dd>
@@ -2925,9 +3122,9 @@ export default function AdminDashboard() {
                         </div>
                       </dl>
                       {n.meta && Object.keys(n.meta).length > 0 && seesAllSystemNotifications && (
-                        <details className={styles.notificationDetails}>
+                        <details className={styles.notificationDetails} open={isOpen}>
                           <summary>تفاصيل مرتبطة (معرّفات في النظام)</summary>
-                          <dl className={styles.notificationMetaExtra}>
+                          <dl className={styles.notificationMetaExtra} style={blurStyle}>
                             {Object.entries(n.meta)
                               .filter(([, v]) => v !== null && v !== undefined && v !== '')
                               .map(([key, value]) => (
@@ -2965,6 +3162,11 @@ export default function AdminDashboard() {
             <h3 className={styles.sectionTitle}>
               {hasPermission('bookings.view') ? 'مشاريع' : 'مشاريعي'}
             </h3>
+            {dateFixMsg && (
+              <p className={styles.sectionHint} style={{ marginTop: '-0.35rem', color: '#b91c1c' }}>
+                {dateFixMsg}
+              </p>
+            )}
             {!bookingForm && (
               <div className={styles.projectSearchRow}>
                 <label className={styles.projectSearchLabel}>
@@ -3007,7 +3209,10 @@ export default function AdminDashboard() {
                         onChange={(e) => setBookingForm((f) => ({
                           ...f,
                           dateFrom: e.target.value,
-                          date: `${e.target.value} إلى ${f.dateTo || e.target.value}`,
+                          dateTo: f.dateTo && f.dateTo < e.target.value ? e.target.value : f.dateTo,
+                          date: `${e.target.value} إلى ${
+                            (f.dateTo && f.dateTo < e.target.value) ? e.target.value : (f.dateTo || e.target.value)
+                          }`,
                         }))}
                       />
                     </DateTimeClickWrap>
@@ -3023,11 +3228,21 @@ export default function AdminDashboard() {
                         type="date"
                         value={bookingForm.dateTo || ''}
                         min={bookingForm.dateFrom || ''}
-                        onChange={(e) => setBookingForm((f) => ({
-                          ...f,
-                          dateTo: e.target.value,
-                          date: `${f.dateFrom || e.target.value} إلى ${e.target.value}`,
-                        }))}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (bookingForm?.dateFrom && v && v < bookingForm.dateFrom) {
+                            flashDateFixMsg('تنبيه: تاريخ النهاية لا يمكن أن يكون قبل تاريخ البداية. تم ضبطه تلقائياً.');
+                          }
+                          setBookingForm((f) => {
+                            const minV = f.dateFrom || '';
+                            const fixed = minV && v && v < minV ? minV : v;
+                            return {
+                              ...f,
+                              dateTo: fixed,
+                              date: `${f.dateFrom || fixed} إلى ${fixed}`,
+                            };
+                          });
+                        }}
                       />
                     </DateTimeClickWrap>
                   ) : (
@@ -3068,11 +3283,11 @@ export default function AdminDashboard() {
                   )}
                 </label>
                 <label className={styles.field}>
-                  <span>ملاحظات / رسالة</span>
+                  <span>احتياجات العميل</span>
                   <textarea
                     value={bookingForm.message || ''}
                     onChange={(e) => setBookingForm((f) => ({ ...f, message: e.target.value }))}
-                    placeholder="ملاحظات إضافية..."
+                    placeholder="احتياجات العميل (اختياري)"
                     rows={3}
                     style={{ width: '100%', fontFamily: 'inherit', fontSize: '0.95rem', padding: '0.65rem 1rem', border: '1px solid var(--border-light)', borderRadius: 'var(--radius)', resize: 'none', boxSizing: 'border-box' }}
                   />
@@ -3241,16 +3456,10 @@ export default function AdminDashboard() {
                             className={styles.secondaryBtn}
                             style={{ padding: '0.2rem 0.55rem', borderRadius: '999px', fontSize: '0.8rem' }}
                             onClick={() => {
-                              const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
                               const q = (taskEmployeeSearch || '').trim().toLowerCase();
                               const excludeId = taskForm.id && /^\d+$/.test(String(taskForm.id)) ? taskForm.id : null;
                               const visible = (users || [])
-                                .filter((u) => {
-                                  const hasDept = u.departmentId != null && String(u.departmentId).trim() !== '';
-                                  if (!hasDept) return false;
-                                  if (!deptSelected) return true;
-                                  return taskForm.departmentIds.includes(String(u.departmentId || ''));
-                                })
+                                .filter(isAssignableByCurrentRole)
                                 .filter((u) => {
                                   if (!q) return true;
                                   return (
@@ -3260,12 +3469,14 @@ export default function AdminDashboard() {
                                 })
                                 .filter((u) => {
                                   const sid = String(u.id);
+                                  const r = String(u.role || '').toLowerCase();
+                                  const requiresSchedule = r !== 'super_admin';
                                   const sim = {
                                     ...taskForm,
                                     assignedEmployeeIds: [...(taskForm.assignedEmployeeIds || []), sid],
                                     employeeSchedules: {
                                       ...(taskForm.employeeSchedules || {}),
-                                      [sid]: defaultEmployeeScheduleRow(taskForm),
+                                      ...(requiresSchedule ? { [sid]: defaultEmployeeScheduleRow(taskForm) } : {}),
                                     },
                                   };
                                   return isEmployeeAvailableForWindow(
@@ -3282,6 +3493,10 @@ export default function AdminDashboard() {
                                 const next = Array.from(new Set([...prev, ...visible]));
                                 const sched = { ...(f.employeeSchedules || {}) };
                                 visible.forEach((vid) => {
+                                  const u = (users || []).find((x) => String(x.id) === String(vid));
+                                  const r = String(u?.role || '').toLowerCase();
+                                  const requiresSchedule = r !== 'super_admin';
+                                  if (!requiresSchedule) return;
                                   if (!sched[vid]) sched[vid] = defaultEmployeeScheduleRow(f);
                                 });
                                 return { ...f, assignedEmployeeIds: next, assignedEmployeeId: next[0] || null, employeeSchedules: sched };
@@ -3331,6 +3546,7 @@ export default function AdminDashboard() {
                           }}
                         >
                           {(users || [])
+                            .filter(isAssignableByCurrentRole)
                             .filter((u) => {
                               if (!taskEmployeeSearch?.trim()) return true;
                               const q = taskEmployeeSearch.trim().toLowerCase();
@@ -3339,17 +3555,8 @@ export default function AdminDashboard() {
                                 (u.email && String(u.email).toLowerCase().includes(q))
                               );
                             })
-                            .filter((u) => {
-                              const hasDept = u.departmentId != null && String(u.departmentId).trim() !== '';
-                              if (!hasDept) return false;
-                              const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
-                              if (!deptSelected) return true;
-                              return taskForm.departmentIds.includes(String(u.departmentId || ''));
-                            })
                             .map((u) => {
                               const isSelected = Array.isArray(taskForm.assignedEmployeeIds) && taskForm.assignedEmployeeIds.includes(String(u.id));
-                              const deptSelected = Array.isArray(taskForm.departmentIds) && taskForm.departmentIds.length > 0;
-                              const inDept = deptSelected && taskForm.departmentIds.includes(String(u.departmentId || ''));
                               const rWin = isEmployeeAvailableForWindow(
                                 String(u.id),
                                 proposedForEmployeeFromTaskForm(taskForm, u.id),
@@ -3373,7 +3580,7 @@ export default function AdminDashboard() {
                                     alignItems: 'center',
                                     gap: '0.35rem',
                                     padding: '0.35rem 0.5rem',
-                                    opacity: !deptSelected || inDept ? 1 : 0.55,
+                                    opacity: 1,
                                     borderRadius: 6,
                                     border: '1px solid var(--border-light, #e2e8f0)',
                                     cursor: blockSelect ? 'not-allowed' : 'pointer',
@@ -3400,7 +3607,9 @@ export default function AdminDashboard() {
                                         const next = checked ? Array.from(new Set([...prev, id])) : prev.filter((x) => x !== id);
                                         const sched = { ...(f.employeeSchedules || {}) };
                                         if (checked) {
-                                          if (!sched[id]) sched[id] = defaultEmployeeScheduleRow(f);
+                                          const r = String(u.role || '').toLowerCase();
+                                          const requiresSchedule = r !== 'super_admin';
+                                          if (requiresSchedule && !sched[id]) sched[id] = defaultEmployeeScheduleRow(f);
                                         } else {
                                           delete sched[id];
                                         }
@@ -3435,12 +3644,17 @@ export default function AdminDashboard() {
                     )}
                   </div>
                 </label>
-                {Array.isArray(taskForm.assignedEmployeeIds) && taskForm.assignedEmployeeIds.length > 0 && (
+                {Array.isArray(taskForm.assignedEmployeeIds) &&
+                  taskForm.assignedEmployeeIds.filter((eid) => {
+                    const u = (users || []).find((x) => String(x.id) === String(eid));
+                    const r = String(u?.role || '').toLowerCase();
+                    return r !== 'super_admin';
+                  }).length > 0 && (
                   <div className={styles.taskPerEmployeeScheduleWrap}>
                     <span className={styles.taskPerEmployeeScheduleTitle}>
                       التواريخ والأوقات لكل موظف{' '}
                       <span style={{ fontWeight: 400, fontSize: '0.85rem', color: 'var(--text-secondary, #64748b)' }}>
-                        (مطلوب: من/إلى تاريخ ومن/إلى وقت)
+                        (مطلوب: من/إلى تاريخ ومن/إلى وقت — باستثناء مدير عام فقط)
                       </span>
                     </span>
                     <div className={styles.tableWrap} style={{ overflowX: 'auto' }}>
@@ -3455,7 +3669,13 @@ export default function AdminDashboard() {
                           </tr>
                         </thead>
                         <tbody>
-                          {taskForm.assignedEmployeeIds.map((eid) => {
+                          {taskForm.assignedEmployeeIds
+                            .filter((eid) => {
+                              const u = (users || []).find((x) => String(x.id) === String(eid));
+                              const r = String(u?.role || '').toLowerCase();
+                              return r !== 'super_admin';
+                            })
+                            .map((eid) => {
                             const u = (users || []).find((x) => String(x.id) === String(eid));
                             const row =
                               taskForm.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(taskForm);
@@ -3477,6 +3697,11 @@ export default function AdminDashboard() {
                                               [String(eid)]: {
                                                 ...(f.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(f)),
                                                 startDate: e.target.value,
+                                                endDate:
+                                                  (f.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(f))?.endDate &&
+                                                  String((f.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(f)).endDate) < e.target.value
+                                                    ? e.target.value
+                                                    : (f.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(f))?.endDate,
                                               },
                                             },
                                           }))
@@ -3494,18 +3719,23 @@ export default function AdminDashboard() {
                                         type="date"
                                         value={toDateOnly(row.endDate) || ''}
                                         min={toDateOnly(row.startDate) || undefined}
-                                        onChange={(e) =>
+                                        onChange={(e) => {
+                                          const v = e.target.value;
+                                          const minV = toDateOnly(row.startDate) || '';
+                                          if (minV && v && v < minV) {
+                                            flashDateFixMsg('تنبيه: تاريخ النهاية لا يمكن أن يكون قبل تاريخ البداية. تم ضبطه تلقائياً.');
+                                          }
                                           setTaskForm((f) => ({
                                             ...f,
                                             employeeSchedules: {
                                               ...(f.employeeSchedules || {}),
                                               [String(eid)]: {
                                                 ...(f.employeeSchedules?.[String(eid)] || defaultEmployeeScheduleRow(f)),
-                                                endDate: e.target.value,
+                                                endDate: minV && v && v < minV ? minV : v,
                                               },
                                             },
-                                          }))
-                                        }
+                                          }));
+                                        }}
                                       />
                                     </DateTimeClickWrap>
                                   ) : (
@@ -3594,7 +3824,13 @@ export default function AdminDashboard() {
                         <input
                           type="date"
                           value={toDateOnly(taskForm.startDate) || ''}
-                          onChange={(e) => setTaskForm((f) => ({ ...f, startDate: e.target.value }))}
+                          onChange={(e) =>
+                            setTaskForm((f) => ({
+                              ...f,
+                              startDate: e.target.value,
+                              endDate: f.endDate && String(f.endDate) < e.target.value ? e.target.value : f.endDate,
+                            }))
+                          }
                         />
                       </DateTimeClickWrap>
                     )}
@@ -3608,7 +3844,17 @@ export default function AdminDashboard() {
                         <input
                           type="date"
                           value={toDateOnly(taskForm.endDate) || ''}
-                          onChange={(e) => setTaskForm((f) => ({ ...f, endDate: e.target.value }))}
+                          min={toDateOnly(taskForm.startDate) || undefined}
+                          onChange={(e) =>
+                            setTaskForm((f) => {
+                              const v = e.target.value;
+                              const minV = toDateOnly(f.startDate) || '';
+                              if (minV && v && v < minV) {
+                                flashDateFixMsg('تنبيه: تاريخ النهاية لا يمكن أن يكون قبل تاريخ البداية. تم ضبطه تلقائياً.');
+                              }
+                              return { ...f, endDate: minV && v && v < minV ? minV : v };
+                            })
+                          }
                         />
                       </DateTimeClickWrap>
                     )}
@@ -3757,6 +4003,10 @@ export default function AdminDashboard() {
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>التاريخ</span><span>{selectedBooking.date}</span></div>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الوقت</span><span>{selectedBooking.time || '–'}</span></div>
                       <div className={styles.bookingInfoItem}><span className={styles.bookingInfoLabel}>الخدمة</span><span>{selectedBooking.subject}</span></div>
+                      <div className={styles.bookingInfoItemFull}>
+                        <span className={styles.bookingInfoLabel}>احتياجات العميل</span>
+                        <span style={{ whiteSpace: 'pre-wrap' }}>{selectedBooking.message || '–'}</span>
+                      </div>
                       <div className={styles.bookingInfoItem}>
                         <span className={styles.bookingInfoLabel}>الحالة</span>
                         <span className={styles.bookingStatusDetailRow}>
@@ -3960,7 +4210,13 @@ export default function AdminDashboard() {
                                     <input
                                       type="date"
                                       value={toDateOnly(productBookingForm.startDate) || ''}
-                                      onChange={(e) => setProductBookingForm((f) => ({ ...f, startDate: e.target.value }))}
+                                      onChange={(e) =>
+                                        setProductBookingForm((f) => ({
+                                          ...f,
+                                          startDate: e.target.value,
+                                          endDate: f.endDate && String(f.endDate) < e.target.value ? e.target.value : f.endDate,
+                                        }))
+                                      }
                                       className={styles.productBookingInput}
                                     />
                                   </DateTimeClickWrap>
@@ -3983,7 +4239,14 @@ export default function AdminDashboard() {
                                       type="date"
                                       value={toDateOnly(productBookingForm.endDate) || ''}
                                       min={toDateOnly(productBookingForm.startDate) || ''}
-                                      onChange={(e) => setProductBookingForm((f) => ({ ...f, endDate: e.target.value }))}
+                                      onChange={(e) => {
+                                        const v = e.target.value;
+                                        const minV = toDateOnly(productBookingForm.startDate) || '';
+                                        if (minV && v && v < minV) {
+                                          flashDateFixMsg('تنبيه: تاريخ النهاية لا يمكن أن يكون قبل تاريخ البداية. تم ضبطه تلقائياً.');
+                                        }
+                                        setProductBookingForm((f) => ({ ...f, endDate: minV && v && v < minV ? minV : v }));
+                                      }}
                                       className={styles.productBookingInput}
                                     />
                                   </DateTimeClickWrap>
@@ -4554,6 +4817,102 @@ export default function AdminDashboard() {
 
         {activeTab === 'bookingRegistry' && hasPermission('bookings.registry') && <BookingRegistryTab />}
 
+        {/* --- Booking services (for public booking form) --- */}
+        {activeTab === 'bookingServices' && hasPermission('booking_services.view') && (
+          <section className={styles.section}>
+            <h3 className={styles.sectionTitle}>خدمات الحجز</h3>
+            <p className={styles.sectionHint}>
+              هذه القائمة خاصة بنموذج الحجز في الواجهة الرئيسية (اختر الخدمة). لا علاقة لها بخدمات الصفحة الرئيسية.
+            </p>
+            {!bookingServiceForm ? (
+              <>
+                {hasPermission('booking_services.add') && (
+                  <button type="button" className={styles.addBtn} onClick={addBookingService}>
+                    إضافة خدمة
+                  </button>
+                )}
+                <ul className={styles.list}>
+                  {[...(bookingServiceOptions || [])]
+                    .sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'ar'))
+                    .map((s) => (
+                      <li key={s.id} className={styles.listItem}>
+                        <div>
+                          <strong>{s.title || '—'}</strong>
+                          <p className={styles.meta} style={{ margin: '0.15rem 0 0' }}>
+                            القسم: {s.department_name || deptName(String(s.department_id || '')) || '—'} ·
+                            المشرف: {s.supervisor_name || (departments || []).find((d) => String(d.id) === String(s.department_id))?.supervisorName || '—'} ·
+                            الحالة: {s.is_active === false ? 'مخفي' : 'ظاهر'}
+                          </p>
+                        </div>
+                        {(hasPermission('services.edit') || hasPermission('services.delete')) && (
+                          <div className={styles.actions}>
+                            {hasPermission('booking_services.edit') && (
+                              <button type="button" className={styles.secondaryBtn} onClick={() => editBookingService(s)}>
+                                تعديل
+                              </button>
+                            )}
+                            {hasPermission('booking_services.delete') && (
+                              <button type="button" className={styles.dangerBtn} onClick={() => deleteBookingService(s.id)}>
+                                حذف
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                </ul>
+              </>
+            ) : (
+              <div className={styles.formCard}>
+                <h4>{bookingServiceForm.id ? 'تعديل خدمة' : 'إضافة خدمة'}</h4>
+                <label className={styles.field}>
+                  <span>اسم الخدمة</span>
+                  <input
+                    type="text"
+                    value={bookingServiceForm.title}
+                    onChange={(e) => setBookingServiceForm((f) => ({ ...f, title: e.target.value }))}
+                    placeholder="مثال: تنظيم المؤتمرات"
+                  />
+                </label>
+                <label className={styles.field}>
+                  <span>القسم الذي تُحوَّل له هذه الخدمة</span>
+                  <select
+                    className={styles.select}
+                    value={bookingServiceForm.departmentId || ''}
+                    onChange={(e) => setBookingServiceForm((f) => ({ ...f, departmentId: e.target.value }))}
+                  >
+                    <option value="">اختر القسم</option>
+                    {(departments || []).map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                  {bookingServiceForm.departmentId && (
+                    <p className={styles.meta} style={{ margin: '0.25rem 0 0' }}>
+                      سيتم توجيه الطلب لمشرف القسم: {(departments || []).find((d) => String(d.id) === String(bookingServiceForm.departmentId))?.supervisorName || '—'}
+                    </p>
+                  )}
+                </label>
+                <label className={styles.field} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={bookingServiceForm.is_active !== false}
+                    onChange={(e) => setBookingServiceForm((f) => ({ ...f, is_active: e.target.checked }))}
+                  />
+                  <span>ظاهر في نموذج الحجز</span>
+                </label>
+                <div className={styles.formActions}>
+                  <button type="button" className={styles.submitBtn} onClick={saveBookingService}>
+                    حفظ
+                  </button>
+                  <button type="button" className={styles.secondaryBtn} onClick={cancelBookingServiceForm}>
+                    إلغاء
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* --- Services (unchanged) --- */}
         {activeTab === 'services' && hasPermission('services.view') && (
           <section className={styles.section}>
@@ -4767,7 +5126,14 @@ export default function AdminDashboard() {
                 <ul className={styles.list}>
                   {(departments || []).map((d) => (
                     <li key={d.id} className={styles.listItem}>
-                      <span><strong>{d.name}</strong></span>
+                      <span>
+                        <strong>{d.name}</strong>
+                        {d.supervisorName ? (
+                          <span className={styles.meta} style={{ marginRight: 10 }}>
+                            (المشرف: {d.supervisorName})
+                          </span>
+                        ) : null}
+                      </span>
                       {(hasPermission('departments.edit') || hasPermission('departments.delete')) && (
                         <div className={styles.actions}>
                           {hasPermission('departments.edit') && (
@@ -4788,6 +5154,23 @@ export default function AdminDashboard() {
                 <label className={styles.field}>
                   <span>اسم القسم</span>
                   <input type="text" value={departmentForm.name} onChange={(e) => setDepartmentForm((f) => ({ ...f, name: e.target.value }))} placeholder="اسم القسم" />
+                </label>
+                <label className={styles.field}>
+                  <span>مشرف القسم</span>
+                  <select
+                    className={styles.select}
+                    value={departmentForm.supervisorId || ''}
+                    onChange={(e) => setDepartmentForm((f) => ({ ...f, supervisorId: e.target.value }))}
+                  >
+                    <option value="">اختر مشرفاً</option>
+                    {(users || [])
+                      .filter((u) => u.role === 'supervisor')
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name || u.email || `#${u.id}`}
+                        </option>
+                      ))}
+                  </select>
                 </label>
                 <div className={styles.formActions}>
                   <button type="button" className={styles.submitBtn} onClick={saveDepartment}>حفظ</button>
@@ -5025,7 +5408,7 @@ export default function AdminDashboard() {
                     value={userForm.role ?? employeeRoleId ?? ''}
                     onChange={(e) => setUserForm((f) => ({ ...f, role: e.target.value }))}
                   >
-                    {(roles || []).map((r) => (
+                    {visibleRoles.map((r) => (
                       <option key={r.id} value={r.id}>{r.display_name_ar || r.description || r.name}</option>
                     ))}
                   </select>
@@ -5063,7 +5446,7 @@ export default function AdminDashboard() {
               <>
                 <button type="button" className={styles.addBtn} onClick={addRole}>إضافة دور جديد</button>
                 <ul className={styles.list}>
-                  {(roles || []).map((r) => (
+                  {visibleRoles.map((r) => (
                     <li key={r.id} className={styles.listItem}>
                       <div>
                         <strong>{r.display_name_ar || r.description || r.name}</strong>

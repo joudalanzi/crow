@@ -49,13 +49,19 @@ export function getToken() {
     if (!raw) return null;
     const trimmed = raw.trim();
     if (!trimmed) return null;
+    const normalizeGuard = (g) => {
+      const gg = typeof g === 'string' ? g.trim() : '';
+      // JWT الموحّد الخاص باللوحة يُستخدم دائماً مع guard=employess.
+      // أي قيم قديمة/غير متوافقة (مثل supervisor/admin_api) نطبعها إلى employess لتفادي 401.
+      return gg ? 'employess' : 'employess';
+    };
     if (trimmed.startsWith('{')) {
       const data = JSON.parse(trimmed);
       const token = typeof data?.token === 'string' ? data.token.trim() : '';
       if (!token) return null;
       return {
         token,
-        guard: typeof data?.guard === 'string' && data.guard.trim() ? data.guard.trim() : 'employess',
+        guard: normalizeGuard(data?.guard),
       };
     }
     return { token: trimmed, guard: 'employess' };
@@ -80,7 +86,8 @@ function getAuth() {
   if (!t?.token) return {};
   return {
     Authorization: `Bearer ${t.token}`,
-    'X-Guard': t.guard,
+    // للـ API المحمي بـ JWT (auth:employess) نرسل دائماً employess لتفادي اختلافات قديمة.
+    'X-Guard': 'employess',
   };
 }
 
@@ -205,6 +212,7 @@ export const authApi = {
 export const publicApi = {
   home:     ()     => get('/home'),
   services: ()     => get('/services'),
+  bookingServices: () => get('/booking-services'),
   galleryImages: () => get('/gallery-images'),
   serviceEventImages: () => get('/service-event-images'),
   blog:     (page) => get(`/blog?per_page=6&page=${page || 1}`),
@@ -245,6 +253,7 @@ export const adminApi = {
     p.set('per_page', String(perPage));
     p.set('page', String(page));
     if (o.onlyTrashed) p.set('only_trashed', '1');
+    if (o.forRegistry) p.set('for_registry', '1');
     return get(`/admin/bookings?${p.toString()}`);
   },
   createBooking:  (data)     => post('/admin/bookings', data),
@@ -283,6 +292,12 @@ export const adminApi = {
   createService:  (data)     => post('/admin/services', data),
   updateService:  (id, data) => put(`/admin/services/${id}`, data),
   deleteService:  (id)       => del(`/admin/services/${id}`),
+
+  // Booking form service options (independent from homepage services)
+  bookingServices: () => get('/admin/booking-services'),
+  createBookingService: (data) => post('/admin/booking-services', data),
+  updateBookingService: (id, data) => put(`/admin/booking-services/${id}`, data),
+  deleteBookingService: (id) => del(`/admin/booking-services/${id}`),
 
   // Services media (Gallery + Service events images)
   galleryImages: () => get('/admin/gallery-images'),

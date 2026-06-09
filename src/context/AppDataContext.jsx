@@ -3,6 +3,7 @@ import { loadDataFromStorage, saveDataToStorage, loadDataFromLocalStorage } from
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
 import { publicApi, adminApi, supervisorApi, employeeApi, getToken, storagePublicUrl } from '../utils/api';
 import { bookingStatusFromApi } from '../utils/bookingStatusBridge';
+import { mapApiEmployeeRecord, needsDepartmentSupervisorList } from '../utils/userRoles';
 import { useAuth } from './AuthContext';
 
 // ─── دوال تحويل بيانات API → فرونت إند ──────────────────────────────
@@ -64,20 +65,8 @@ function mapApiDepartment(d) {
     supervisorName: d.supervisor_name || '',
   };
 }
-function mapApiEmployee(e) {
-  const role =
-    (e.role && typeof e.role === 'string' ? e.role : null) ||
-    (e.is_admin ? 'admin' : 'employee');
-  return {
-    id: String(e.id),
-    name: e.name || '',
-    email: e.email || '',
-    mobile: e.phone || '',
-    role,
-    password: '',
-    departmentId: e.department_id ? String(e.department_id) : null,
-    username: e.email,
-  };
+function mapApiEmployee(e, roles = []) {
+  return mapApiEmployeeRecord(e, roles);
 }
 function mapApiProduct(p) {
   const raw = p.image || '';
@@ -475,7 +464,7 @@ export function AppDataProvider({ children }) {
 
       // جلب المقالات من API (عام)
       try {
-        const blogRes = await publicApi.blog();
+        const blogRes = await publicApi.blog({ all: true });
         const posts = blogRes?.data || blogRes;
         if (Array.isArray(posts) && posts.length > 0) {
           setData((d) => ({ ...d, articles: posts.map(mapApiBlog) }));
@@ -543,14 +532,39 @@ export function AppDataProvider({ children }) {
     }
     // جلب قائمة الموظفين من /admin/employees
     // - السوبر أدمن دائماً مسموح له.
-    // - أي دور لديه users.view (بما فيه المشرف) يجلب الكل من admin/employees.
+    // - users.view أو إدارة الأقسام (إضافة/تعديل) لملء قائمة المشرفين.
     // - عند عدم توفر الصلاحية (أو فشل الجلب) للمشرف: نستخدم directory كبديل.
-    const canFetchEmployeesFromAdmin = role === 'super_admin' || hasPermission('users.view');
+    const canFetchEmployeesFromAdmin =
+      role === 'super_admin' ||
+      hasPermission('users.view') ||
+      needsDepartmentSupervisorList(hasPermission);
+    let rolesForEmployees = [];
+    if (
+      canFetchEmployeesFromAdmin &&
+      (role === 'super_admin' ||
+        hasPermission('permissions.edit') ||
+        hasPermission('users.view') ||
+        needsDepartmentSupervisorList(hasPermission))
+    ) {
+      try {
+        const rolesRes = await adminApi.roles();
+        const rList = rolesRes?.data ?? (Array.isArray(rolesRes) ? rolesRes : []);
+        if (Array.isArray(rList) && rList.length > 0) {
+          rolesForEmployees = rList;
+          setData((d) => ({ ...d, roles: rList }));
+        }
+      } catch (_) {}
+    }
     if (canFetchEmployeesFromAdmin) {
       try {
         const empsRes = await adminApi.employees({ all: true });
         const eList = empsRes?.data || (Array.isArray(empsRes) ? empsRes : []);
-        if (Array.isArray(eList)) setData((d) => ({ ...d, users: eList.map(mapApiEmployee) }));
+        if (Array.isArray(eList)) {
+          setData((d) => ({
+            ...d,
+            users: eList.map((emp) => mapApiEmployee(emp, rolesForEmployees.length ? rolesForEmployees : d.roles || [])),
+          }));
+        }
       } catch (_) {}
     }
     // للمشرف: استخدم مسارات supervisor/directory لتفادي 403 من admin/*
@@ -564,7 +578,12 @@ export function AppDataProvider({ children }) {
         try {
           const empsRes = await supervisorApi.directoryEmployees();
           const list = empsRes?.data || empsRes;
-          if (Array.isArray(list)) setData((d) => ({ ...d, users: list.map(mapApiEmployee) }));
+          if (Array.isArray(list)) {
+            setData((d) => ({
+              ...d,
+              users: list.map((emp) => mapApiEmployee(emp, d.roles || [])),
+            }));
+          }
         } catch (_) {}
       }
     }
@@ -605,7 +624,7 @@ export function AppDataProvider({ children }) {
       }
     } catch (_) {}
     try {
-      const blogRes = await publicApi.blog();
+      const blogRes = await publicApi.blog({ all: true });
       const posts = blogRes?.data || blogRes;
       if (Array.isArray(posts) && posts.length > 0) {
         setData((d) => ({ ...d, articles: posts.map(mapApiBlog) }));

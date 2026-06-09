@@ -215,7 +215,24 @@ export const publicApi = {
   bookingServices: () => get('/booking-services'),
   galleryImages: () => get('/gallery-images'),
   serviceEventImages: () => get('/service-event-images'),
-  blog:     (page) => get(`/blog?per_page=6&page=${page || 1}`),
+  blog: async (pageOrOpts) => {
+    if (pageOrOpts && typeof pageOrOpts === 'object' && pageOrOpts.all) {
+      const perPage = pageOrOpts.perPage ?? 50;
+      const acc = [];
+      let page = 1;
+      let lastPage = 1;
+      do {
+        const res = await get(`/blog?per_page=${perPage}&page=${page}`);
+        const list = res?.data;
+        lastPage = Number(res?.last_page) || 1;
+        if (Array.isArray(list)) acc.push(...list);
+        page += 1;
+      } while (page <= lastPage);
+      return { data: acc, last_page: 1, total: acc.length };
+    }
+    const p = typeof pageOrOpts === 'number' ? pageOrOpts : 1;
+    return get(`/blog?per_page=50&page=${p}`);
+  },
   blogPost: (id)   => get(`/blog/${id}`),
   events:   ()     => get('/events'),
   about:    ()     => get('/about'),

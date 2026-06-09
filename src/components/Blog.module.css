@@ -125,6 +125,26 @@
   color: var(--accent-btn);
 }
 
+.toggleWrap {
+  margin-top: 2.5rem;
+}
+
+.showMoreBtn {
+  display: inline-block;
+  padding: 0.85rem 2rem;
+  background: var(--accent-btn);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-md, 8px);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.showMoreBtn:hover {
+  background: var(--accent-btn-hover);
+}
+
 @media (max-width: 900px) {
   .grid {
     grid-template-columns: 1fr;

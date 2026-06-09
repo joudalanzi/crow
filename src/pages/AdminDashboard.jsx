@@ -5,6 +5,7 @@ import { useAppData, mapApiBooking, mapApiComment, mapApiSupportRequest, mapApiT
 import { compressAndReadAsDataUrl } from '../utils/imageStorage';
 import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS, ALL_PERMISSIONS, PERMISSION_GROUPS } from '../constants/roles';
 import { adminApi, employeeApi, supervisorApi, superAdminApi, getToken } from '../utils/api';
+import { isSupervisorUser, mapApiEmployeeRecord, needsDepartmentSupervisorList } from '../utils/userRoles';
 import {
   deriveBookingLastUpdates,
   deriveBookingLastUpdateAt,
@@ -854,6 +855,54 @@ export default function AdminDashboard() {
   );
 
   const employees = (users || []).filter((u) => u.role === 'employee');
+  const supervisorOptions = useMemo(
+    () => (users || []).filter((u) => isSupervisorUser(u, roles)),
+    [users, roles]
+  );
+
+  // من لديه إضافة/تعديل قسم: جلب المشرفين تلقائياً عند فتح النموذج (بلا اشتراط users.view)
+  useEffect(() => {
+    if (!departmentForm) return;
+    if (!needsDepartmentSupervisorList(hasPermission)) return;
+    if (supervisorOptions.length > 0) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        let rolesList = roles || [];
+        if (!rolesList.length) {
+          try {
+            const rolesRes = await adminApi.roles();
+            const rList = rolesRes?.data ?? (Array.isArray(rolesRes) ? rolesRes : []);
+            if (Array.isArray(rList) && rList.length > 0) {
+              rolesList = rList;
+              if (!cancelled) setRoles(() => rList);
+            }
+          } catch (_) {}
+        }
+        const empsRes = await adminApi.employees({ all: true });
+        const eList = empsRes?.data || (Array.isArray(empsRes) ? empsRes : []);
+        if (!cancelled && Array.isArray(eList) && eList.length > 0) {
+          const mapped = eList.map((e) => mapApiEmployeeRecord(e, rolesList));
+          const sups = mapped.filter((u) => isSupervisorUser(u, rolesList));
+          if (sups.length > 0) {
+            setUsers((prev) => {
+              const prevIds = new Set((prev || []).map((u) => String(u.id)));
+              const merged = [...(prev || [])];
+              sups.forEach((s) => {
+                if (!prevIds.has(String(s.id))) merged.push(s);
+              });
+              return merged;
+            });
+          }
+        }
+      } catch (_) {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [departmentForm, supervisorOptions.length, roles, hasPermission, setRoles, setUsers]);
+
   const getEmployeesByDepartment = (deptId) =>
     !deptId ? [] : employees.filter((e) => e.departmentId === deptId);
 
@@ -5163,9 +5212,7 @@ export default function AdminDashboard() {
                     onChange={(e) => setDepartmentForm((f) => ({ ...f, supervisorId: e.target.value }))}
                   >
                     <option value="">اختر مشرفاً</option>
-                    {(users || [])
-                      .filter((u) => u.role === 'supervisor')
-                      .map((u) => (
+                    {supervisorOptions.map((u) => (
                         <option key={u.id} value={u.id}>
                           {u.name || u.email || `#${u.id}`}
                         </option>

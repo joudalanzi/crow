@@ -1,18 +1,45 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { loadDataFromStorage, saveDataToStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
-import { authApi, adminApi, saveToken, clearToken, getToken } from '../utils/api';
+import { authApi, adminApi, saveToken, clearToken, getToken, extractApiErrorMessage } from '../utils/api';
+import { normalizeProfileFields } from '../utils/textEncoding';
 
 const STORAGE_KEY = 'ghuraab_admin';
 
 const AuthContext = createContext(null);
+
+function normalizeStoredUser(user) {
+  if (!user) return null;
+  return normalizeProfileFields(user);
+}
+
+function mergeSessionFromServer(stored, server) {
+  if (!stored) return stored;
+  if (!server || typeof server !== 'object') return normalizeStoredUser(stored);
+
+  const src = server.user && typeof server.user === 'object' ? server.user : server;
+  const merged = normalizeProfileFields({
+    ...stored,
+    name: src.name ?? stored.name,
+    email: src.email ?? stored.email,
+    phone: src.phone ?? src.mobile ?? stored.phone ?? stored.mobile,
+    mobile: src.mobile ?? src.phone ?? stored.mobile ?? stored.phone,
+    role: server.role ?? stored.role,
+  });
+
+  if (server.permissions && typeof server.permissions === 'object') {
+    merged.permissions = normalizeServerPermissions(server.permissions);
+  }
+
+  return merged;
+}
 
 function getStoredUser() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    return data?.user ?? null;
+    return normalizeStoredUser(data?.user ?? null);
   } catch (_) {
     return null;
   }
@@ -103,16 +130,10 @@ export function AuthProvider({ children }) {
       }
       if (stored && hasValidToken) {
         const server = await fetchEmployessSessionFromServer();
-        if (!cancelled && server?.permissions && typeof server.permissions === 'object') {
-          const merged = {
-            ...stored,
-            role: server.role ?? stored.role,
-            permissions: normalizeServerPermissions(server.permissions),
-          };
+        if (!cancelled) {
+          const merged = server ? mergeSessionFromServer(stored, server) : normalizeStoredUser(stored);
           setUser(merged);
           setStoredUser(merged);
-        } else if (!cancelled) {
-          setUser(stored);
         }
       } else if (!cancelled) {
         setUser(stored);
@@ -134,7 +155,7 @@ export function AuthProvider({ children }) {
       }
       saveToken(accessToken, res?.guard);
       setApiJwtPresent(true);
-      let fullUser = {
+      let fullUser = normalizeProfileFields({
         id: String(res.user.id),
         name: res.user.name,
         email: res.user.email,
@@ -142,14 +163,10 @@ export function AuthProvider({ children }) {
         role: res.role,
         guard: res.guard,
         permissions: {},
-      };
+      });
       const server = await fetchEmployessSessionFromServer();
-      if (server?.permissions && typeof server.permissions === 'object') {
-        fullUser = {
-          ...fullUser,
-          role: server.role ?? fullUser.role,
-          permissions: normalizeServerPermissions(server.permissions),
-        };
+      if (server) {
+        fullUser = mergeSessionFromServer(fullUser, server);
       } else {
         const { roles } = await getUsersAndRolesFromStorage();
         fullUser.permissions = resolvePermissions(res.role, roles);
@@ -209,12 +226,8 @@ export function AuthProvider({ children }) {
     const tok = getToken();
     if (tok?.token) {
       const server = await fetchEmployessSessionFromServer();
-      if (server?.permissions && typeof server.permissions === 'object') {
-        const updated = {
-          ...user,
-          role: server.role ?? user.role,
-          permissions: normalizeServerPermissions(server.permissions),
-        };
+      if (server) {
+        const updated = mergeSessionFromServer(user, server);
         setUser(updated);
         setStoredUser(updated);
         return;
@@ -255,11 +268,13 @@ export function AuthProvider({ children }) {
   const resetPassword = async (email, resetToken, newPassword) => {
     try {
       await authApi.passwordReset(email, resetToken, newPassword);
-      return true;
+      return { ok: true };
     } catch (apiErr) {
+      const msg = extractApiErrorMessage(apiErr, '');
+      if (msg) return { ok: false, message: msg };
       // DEV fallback: update local storage users if API is down
-      if (!import.meta.env.DEV) return false;
-      if (apiErr?.status && apiErr.status !== 0) return false;
+      if (!import.meta.env.DEV) return { ok: false };
+      if (apiErr?.status && apiErr.status !== 0) return { ok: false };
       try {
         const data = await loadDataFromStorage();
         const users = Array.isArray(data?.users) ? data.users : DEFAULT_USERS;
@@ -268,19 +283,19 @@ export function AuthProvider({ children }) {
             String(x.email || '').toLowerCase() === String(email).toLowerCase() ||
             String(x.username || '').toLowerCase() === String(email).toLowerCase()
         );
-        if (idx === -1) return false;
+        if (idx === -1) return { ok: false };
         const updated = users.map((u, i) => (i === idx ? { ...u, password: newPassword } : u));
         await saveDataToStorage({ ...data, users: updated });
-        return true;
+        return { ok: true };
       } catch {
-        return false;
+        return { ok: false };
       }
     }
   };
 
   // تحديث بيانات الملف الشخصي في الجلسة
   const updateProfile = (fields) => {
-    const updated = { ...user, ...fields };
+    const updated = normalizeProfileFields({ ...user, ...fields });
     setUser(updated);
     setStoredUser(updated);
   };

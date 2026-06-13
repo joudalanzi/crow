@@ -54,11 +54,13 @@ export function needsDepartmentSupervisorList(hasPermission) {
   return hasPermission('departments.add') || hasPermission('departments.edit');
 }
 
+import { fixUtf8Mojibake } from './textEncoding';
+
 /** تحويل سجل موظف من API إلى شكل الواجهة */
 export function mapApiEmployeeRecord(e, roles = []) {
   return {
     id: String(e.id),
-    name: e.name || '',
+    name: fixUtf8Mojibake(e.name || ''),
     email: e.email || '',
     mobile: e.phone || '',
     role: resolveApiEmployeeRole(e, roles),

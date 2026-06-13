@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAppData, mapApiBooking, mapApiComment, mapApiSupportRequest, mapApiTask } from '../context/AppDataContext';
 import { compressAndReadAsDataUrl } from '../utils/imageStorage';
 import { TASK_STATUS, TASK_STATUS_LABELS, TASK_STATUS_NEXT, ROLE_LABELS, ALL_PERMISSIONS, PERMISSION_GROUPS } from '../constants/roles';
-import { adminApi, employeeApi, supervisorApi, superAdminApi, getToken } from '../utils/api';
+import { adminApi, employeeApi, supervisorApi, superAdminApi, getToken, extractApiErrorMessage } from '../utils/api';
 import { isSupervisorUser, mapApiEmployeeRecord, needsDepartmentSupervisorList } from '../utils/userRoles';
 import {
   deriveBookingLastUpdates,
@@ -18,6 +18,10 @@ import { isEmployeeAvailableForWindow, validateEmployeesForProposedTask } from '
 import styles from './AdminDashboard.module.css';
 import BookingRegistryTab from './BookingRegistryTab';
 import CrowdsModal from '../components/CrowdsModal';
+import GoogleCalendarConnect from '../components/GoogleCalendarConnect';
+import { normalizeProfileFields } from '../utils/textEncoding';
+
+const GOOGLE_CALENDAR_URL = 'https://calendar.google.com/calendar/u/0/r';
 
 // --- المشاريع = قائمة الحجوزات (بدون قسم المهام المنفصل).
 function getTabs(role, permissions = {}) {
@@ -43,6 +47,9 @@ function getTabs(role, permissions = {}) {
   // تبويب الأدوار: من يملك permissions.edit (الباكند يسمح بسوبر أدمن أو من لهم هذه الصلاحية)
   if (has('permissions.edit')) {
     tabs.push({ id: 'roles', label: 'الأدوار' });
+  }
+  if (has('bookings.view') || has('bookings.viewAssigned')) {
+    tabs.push({ id: 'googleCalendar', label: 'Google Calendar', isSidebarLink: true });
   }
   return tabs;
 }
@@ -526,6 +533,9 @@ export default function AdminDashboard() {
     refreshPermissions,
     updateProfile,
     devSessionWithoutApiToken,
+    requestPasswordResetCode,
+    verifyPasswordResetCode,
+    resetPassword,
   } = useAuth();
   const {
     services,
@@ -560,7 +570,10 @@ export default function AdminDashboard() {
   const navigate = useNavigate();
   const tabs = getTabs(role, user?.permissions || {});
   /** معرفات التبويبات + الملف الشخصي (يُعرض أسفل القائمة مع روابط الرئيسية) */
-  const sidebarTabIds = useMemo(() => [...tabs.map((t) => t.id), 'profile'], [tabs]);
+  const sidebarTabIds = useMemo(
+    () => [...tabs.filter((t) => !t.isSidebarLink).map((t) => t.id), 'profile'],
+    [tabs]
+  );
   const seesOnlyAssignedBookings =
     (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) &&
     !hasPermission('users.view') &&
@@ -603,6 +616,8 @@ export default function AdminDashboard() {
   const [bookingForm, setBookingForm] = useState(null);
   const [bookingSaveLoading, setBookingSaveLoading] = useState(false);
   const bookingSaveInFlight = useRef(false);
+  const [taskSaveLoading, setTaskSaveLoading] = useState(false);
+  const taskSaveInFlight = useRef(false);
   // خدمات نموذج الحجز (مستقلة عن خدمات الرئيسية)
   const [bookingServiceOptions, setBookingServiceOptions] = useState([]);
   const [bookingServiceForm, setBookingServiceForm] = useState(null); // { id, title, is_active }
@@ -625,6 +640,17 @@ export default function AdminDashboard() {
   const [profileMsg, setProfileMsg] = useState('');
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
   const [pwMsg, setPwMsg] = useState('');
+  const [pwRecoveryMode, setPwRecoveryMode] = useState(false);
+  const [pwRecoveryStep, setPwRecoveryStep] = useState('email');
+  const [pwRecoveryEmail, setPwRecoveryEmail] = useState('');
+  const [pwRecoveryCode, setPwRecoveryCode] = useState(['', '', '', '']);
+  const [pwRecoveryToken, setPwRecoveryToken] = useState('');
+  const [pwRecoveryNew, setPwRecoveryNew] = useState('');
+  const [pwRecoveryConfirm, setPwRecoveryConfirm] = useState('');
+  const [pwRecoveryLoading, setPwRecoveryLoading] = useState(false);
+  const [pwRecoveryTimer, setPwRecoveryTimer] = useState(0);
+  const [pwRecoveryExpiresAt, setPwRecoveryExpiresAt] = useState(0);
+  const pwRecoveryCodeRefs = [useRef(), useRef(), useRef(), useRef()];
   const [privateComment, setPrivateComment] = useState('');
   const [privateCommentFiles, setPrivateCommentFiles] = useState([]);
   const privateCommentFileRef = useRef(null);
@@ -652,6 +678,7 @@ export default function AdminDashboard() {
   /** عدد إشعارات النشاط بعد آخر فتح لقائمة الإشعارات (من السيرفر) */
   const [notificationsUnread, setNotificationsUnread] = useState(0);
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
+  const [googleCalendarConnected, setGoogleCalendarConnected] = useState(false);
   const [dateFixMsg, setDateFixMsg] = useState('');
   const dateFixMsgTimerRef = useRef(null);
   const bookingDetailsRef = useRef(null);
@@ -661,10 +688,16 @@ export default function AdminDashboard() {
   const productFileRef = useRef(null);
   const stockQtyDatalistId = useId().replace(/:/g, '_');
 
+  /** تبديل تبويب الشريط الجانبي — يحدّث الحالة والرابط معاً لتفادي تعارض ?tab= مع activeTab */
+  const selectTab = (tabId) => {
+    setActiveTab(tabId);
+    navigate(`/admin?tab=${encodeURIComponent(tabId)}`, { replace: true });
+  };
+
   // إذا كان التبويب الحالي غير موجود في القائمة (مثلاً إلغاء صلاحية المشاريع)، انتقل لأول تبويب — قبل الرسم لتفادي وميض محتوى غير مسموح
   useLayoutEffect(() => {
     if (sidebarTabIds.length && !sidebarTabIds.includes(activeTab)) {
-      setActiveTab(sidebarTabIds[0]);
+      selectTab(sidebarTabIds[0]);
     }
   }, [sidebarTabIds, activeTab]);
 
@@ -675,14 +708,35 @@ export default function AdminDashboard() {
     dateFixMsgTimerRef.current = setTimeout(() => setDateFixMsg(''), 2200);
   };
 
-  // فتح تبويب محدد عبر /admin?tab=projects
+  // فتح Google Calendar عبر /admin?tab=projects&view=calendar
   useEffect(() => {
     const tabFromUrl = searchParams.get('tab');
-    if (!tabFromUrl) return;
-    if (sidebarTabIds.includes(tabFromUrl) && tabFromUrl !== activeTab) {
+    const viewFromUrl = searchParams.get('view');
+    if (tabFromUrl && sidebarTabIds.includes(tabFromUrl)) {
       setActiveTab(tabFromUrl);
     }
-  }, [searchParams, sidebarTabIds, activeTab]);
+    if (viewFromUrl === 'calendar') {
+      window.open(GOOGLE_CALENDAR_URL, '_blank', 'noopener,noreferrer');
+      navigate('/admin?tab=projects', { replace: true });
+    }
+  }, [searchParams, sidebarTabIds, navigate]);
+
+  const openGoogleCalendar = () => {
+    if (!googleCalendarConnected) {
+      selectTab('profile');
+      return;
+    }
+    window.open(GOOGLE_CALENDAR_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  // رسالة بعد ربط Google من صفحة callback
+  useEffect(() => {
+    const google = searchParams.get('google');
+    if (google === 'connected') {
+      selectTab('profile');
+      setGoogleCalendarConnected(true);
+    }
+  }, [searchParams]);
 
   // تحديث الصلاحيات من الأدوار المخزّنة + جلب البيانات من API (لمن لديه صلاحية عرض الحجوزات)
   useEffect(() => {
@@ -716,12 +770,20 @@ export default function AdminDashboard() {
   // تهيئة نموذج الملف الشخصي من بيانات الجلسة الحالية
   useEffect(() => {
     if (activeTab === 'profile' && user) {
-      setProfileForm({ name: user.name || '', mobile: user.mobile || '', email: user.email || '' });
+      const fromEmployees = (users || []).find((u) => String(u.id) === String(user.id));
+      const base = fromEmployees
+        ? normalizeProfileFields({ ...user, ...fromEmployees })
+        : normalizeProfileFields(user);
+      setProfileForm({
+        name: base.name || '',
+        mobile: base.mobile || base.phone || '',
+        email: base.email || '',
+      });
       setProfileMsg('');
       setPwForm({ current: '', next: '', confirm: '' });
       setPwMsg('');
     }
-  }, [activeTab, user]);
+  }, [activeTab, user, users]);
 
   const seesAllSystemNotifications =
     Boolean(user?.is_admin) || user?.role === 'super_admin' || user?.role === 'admin';
@@ -1124,6 +1186,7 @@ export default function AdminDashboard() {
   };
 
   const saveTask = async () => {
+    if (taskSaveInFlight.current || taskSaveLoading) return;
     if (!taskForm?.name?.trim()) {
       alert('الرجاء وضع أو اختيار اسم للمهمة');
       return;
@@ -1150,6 +1213,9 @@ export default function AdminDashboard() {
       alert(schedCheck.message);
       return;
     }
+    taskSaveInFlight.current = true;
+    setTaskSaveLoading(true);
+    try {
     const primaryEmployeeId =
       employeeIds.length > 0
         ? Number(employeeIds[0])
@@ -1216,7 +1282,6 @@ export default function AdminDashboard() {
     }
     const isDbId = taskForm.id && /^\d+$/.test(String(taskForm.id));
     const nameOf = (uid) => (users || []).find((u) => String(u.id) === String(uid))?.name || uid;
-    try {
       if (isDbId) {
         const prevT = (tasks || []).find((x) => String(x.id) === String(taskForm.id));
         const updated = await adminApi.updateTask(taskForm.id, apiPayload);
@@ -1265,6 +1330,9 @@ export default function AdminDashboard() {
       setTaskForm(null);
     } catch (err) {
       alertFromResponse(err, 'فشل حفظ المهمة');
+    } finally {
+      taskSaveInFlight.current = false;
+      setTaskSaveLoading(false);
     }
   };
   const updateTaskStatus = async (taskId, status) => {
@@ -2029,7 +2097,7 @@ export default function AdminDashboard() {
   };
   const editBooking = (b) => {
     setBookingForm({ ...b, type: b.type || inferBookingType(b.subject) });
-    setActiveTab('projects');
+    selectTab('projects');
     setSelectedBookingId(null);
   };
   const cancelBookingForm = () => setBookingForm(null);
@@ -2947,25 +3015,172 @@ export default function AdminDashboard() {
   // ── الملف الشخصي ──────────────────────────────────────────────
   const saveProfileInfo = async () => {
     if (!profileForm?.name?.trim()) { setProfileMsg('الاسم مطلوب'); return; }
-    const updatedFields = { name: profileForm.name.trim(), mobile: profileForm.mobile?.trim() || '', email: profileForm.email?.trim() || '' };
+    const updatedFields = normalizeProfileFields({
+      name: profileForm.name.trim(),
+      mobile: profileForm.mobile?.trim() || '',
+      email: profileForm.email?.trim() || '',
+    });
     setUsers((prev) => prev.map((u) => u.id === user.id ? { ...u, ...updatedFields } : u));
     updateProfile(updatedFields);
-    try { await adminApi.updateEmployee(user.id, { name: updatedFields.name, phone: updatedFields.mobile }); } catch (_) {}
+    try {
+      if (getToken()?.token) {
+        await employeeApi.updateProfile({
+          name: updatedFields.name,
+          email: updatedFields.email,
+          phone: updatedFields.mobile || null,
+        });
+      } else if (user?.id) {
+        await adminApi.updateEmployee(user.id, { name: updatedFields.name, phone: updatedFields.mobile });
+      }
+    } catch (err) {
+      setProfileMsg(extractApiErrorMessage(err, 'تعذّر حفظ المعلومات على السيرفر'));
+      setTimeout(() => setProfileMsg(''), 4000);
+      return;
+    }
     setProfileMsg('✓ تم حفظ المعلومات بنجاح');
     setTimeout(() => setProfileMsg(''), 3000);
   };
 
+  useEffect(() => {
+    if (pwRecoveryTimer <= 0) return;
+    const id = setTimeout(() => setPwRecoveryTimer((t) => t - 1), 1000);
+    return () => clearTimeout(id);
+  }, [pwRecoveryTimer]);
+
+  const startPasswordRecovery = () => {
+    const email = profileForm?.email?.trim() || user?.email || '';
+    setPwRecoveryMode(true);
+    setPwRecoveryStep('email');
+    setPwRecoveryEmail(email);
+    setPwRecoveryCode(['', '', '', '']);
+    setPwRecoveryToken('');
+    setPwRecoveryNew('');
+    setPwRecoveryConfirm('');
+    setPwForm({ current: '', next: '', confirm: '' });
+    setPwMsg('كلمة المرور الحالية غير صحيحة. استعِدها عبر بريدك الإلكتروني.');
+  };
+
+  const cancelPasswordRecovery = () => {
+    setPwRecoveryMode(false);
+    setPwRecoveryStep('email');
+    setPwRecoveryCode(['', '', '', '']);
+    setPwRecoveryToken('');
+    setPwRecoveryNew('');
+    setPwRecoveryConfirm('');
+    setPwRecoveryTimer(0);
+    setPwRecoveryExpiresAt(0);
+    setPwMsg('');
+  };
+
+  const handlePwRecoverySendCode = async () => {
+    if (!pwRecoveryEmail.trim()) { setPwMsg('أدخل بريدك الإلكتروني'); return; }
+    setPwRecoveryLoading(true);
+    setPwMsg('');
+    const ok = await requestPasswordResetCode(pwRecoveryEmail.trim());
+    setPwRecoveryLoading(false);
+    if (!ok) {
+      setPwMsg('تعذر إرسال الرمز، حاول مرة أخرى');
+      return;
+    }
+    setPwRecoveryStep('code');
+    setPwRecoveryCode(['', '', '', '']);
+    setPwRecoveryTimer(40);
+    setTimeout(() => pwRecoveryCodeRefs[0].current?.focus(), 100);
+  };
+
+  const handlePwRecoveryCodeInput = (idx, val) => {
+    if (!/^\d?$/.test(val)) return;
+    const next = [...pwRecoveryCode];
+    next[idx] = val;
+    setPwRecoveryCode(next);
+    setPwMsg('');
+    if (val && idx < 3) pwRecoveryCodeRefs[idx + 1].current?.focus();
+  };
+
+  const handlePwRecoveryVerifyCode = async () => {
+    const entered = pwRecoveryCode.join('');
+    if (entered.length < 4) { setPwMsg('أدخل الرمز المكوّن من 4 أرقام'); return; }
+    setPwRecoveryLoading(true);
+    const tok = await verifyPasswordResetCode(pwRecoveryEmail.trim(), entered);
+    setPwRecoveryLoading(false);
+    if (!tok) {
+      setPwMsg('الرمز غير صحيح أو انتهت صلاحيته');
+      return;
+    }
+    setPwRecoveryToken(tok);
+    setPwRecoveryStep('reset');
+    setPwRecoveryNew('');
+    setPwRecoveryConfirm('');
+    setPwRecoveryExpiresAt(Date.now() + 2 * 60 * 1000);
+    setPwMsg('');
+  };
+
+  const handlePwRecoveryReset = async (e) => {
+    e?.preventDefault?.();
+    if (!pwRecoveryToken) {
+      setPwMsg('انتهت الجلسة. أعد إدخال الرمز.');
+      setPwRecoveryStep('code');
+      return;
+    }
+    if (pwRecoveryExpiresAt && Date.now() > pwRecoveryExpiresAt) {
+      setPwMsg('انتهت صلاحية الرمز. أعد إرسال رمز جديد.');
+      setPwRecoveryStep('code');
+      setPwRecoveryToken('');
+      return;
+    }
+    if (pwRecoveryNew.length < 8) { setPwMsg('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل'); return; }
+    if (pwRecoveryNew !== pwRecoveryConfirm) { setPwMsg('كلمتا المرور غير متطابقتين'); return; }
+    setPwRecoveryLoading(true);
+    setPwMsg('');
+    const result = await resetPassword(pwRecoveryEmail.trim(), pwRecoveryToken, pwRecoveryNew);
+    setPwRecoveryLoading(false);
+    if (!result?.ok) {
+      const msg = result?.message || 'تعذر حفظ كلمة المرور، حاول مرة أخرى';
+      setPwMsg(msg);
+      if (msg.includes('انتهت') || msg.includes('غير صالح')) {
+        setPwRecoveryStep('code');
+        setPwRecoveryToken('');
+      }
+      return;
+    }
+    setUsers((prev) => prev.map((u) => (
+      String(u.id) === String(user.id) ? { ...u, password: pwRecoveryNew } : u
+    )));
+    cancelPasswordRecovery();
+    setPwMsg('✓ تم تغيير كلمة المرور بنجاح');
+    setTimeout(() => setPwMsg(''), 3000);
+  };
+
   const saveNewPassword = async () => {
     if (!pwForm.current) { setPwMsg('أدخل كلمة المرور الحالية'); return; }
-    if (pwForm.next.length < 6) { setPwMsg('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل'); return; }
+    if (pwForm.next.length < 8) { setPwMsg('كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل'); return; }
     if (pwForm.next !== pwForm.confirm) { setPwMsg('كلمتا المرور الجديدة غير متطابقتين'); return; }
+    setPwMsg('');
     try {
-      await adminApi.updateEmployee(user.id, { password: pwForm.next });
-      setUsers((prev) => prev.map((u) => u.id === user.id ? { ...u, password: pwForm.next } : u));
+      if (getToken()?.token) {
+        await employeeApi.changePassword(pwForm.current, pwForm.next);
+      } else if (import.meta.env.DEV) {
+        const localUser = users.find((u) => String(u.id) === String(user.id));
+        if (!localUser || localUser.password !== pwForm.current) {
+          startPasswordRecovery();
+          return;
+        }
+      } else {
+        setPwMsg('لا يوجد اتصال بالسيرفر. سجّل الدخول من جديد ثم حاول مرة أخرى.');
+        return;
+      }
+      setUsers((prev) => prev.map((u) => (
+        String(u.id) === String(user.id) ? { ...u, password: pwForm.next } : u
+      )));
       setPwForm({ current: '', next: '', confirm: '' });
       setPwMsg('✓ تم تغيير كلمة المرور بنجاح');
-    } catch (_) {
-      setPwMsg('تعذّر تغيير كلمة المرور، حاول مرة أخرى');
+    } catch (err) {
+      const msg = extractApiErrorMessage(err, '');
+      if (err?.status === 422 && msg.includes('غير صحيحة')) {
+        startPasswordRecovery();
+        return;
+      }
+      setPwMsg(msg || 'تعذّر تغيير كلمة المرور، حاول مرة أخرى');
     }
     setTimeout(() => setPwMsg(''), 3000);
   };
@@ -2978,10 +3193,19 @@ export default function AdminDashboard() {
         <nav className={styles.tabs}>
           {tabs.map((tab) => (
             <div key={tab.id}>
+              {tab.isSidebarLink ? (
+                <button
+                  type="button"
+                  className={styles.tab}
+                  onClick={openGoogleCalendar}
+                >
+                  <span className={styles.tabInner}>{tab.label} ↗</span>
+                </button>
+              ) : (
               <button
                 type="button"
                 className={`${styles.tab} ${activeTab === tab.id ? styles.tabActive : ''}`}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => selectTab(tab.id)}
               >
                 <span className={styles.tabInner}>
                   {tab.label}
@@ -2996,6 +3220,7 @@ export default function AdminDashboard() {
                   )}
                 </span>
               </button>
+              )}
               {tab.id === 'projects' && canAttendance && (
                 <div className={styles.sidebarAttendanceLinks}>
                   <Link to="/admin/attendance" className={styles.tab} style={{ display: 'block', textDecoration: 'none' }}>
@@ -3012,20 +3237,6 @@ export default function AdminDashboard() {
                   )}
                 </div>
               )}
-              {tab.sub && activeTab === tab.id && (
-                <div className={styles.subTabs}>
-                  {tab.sub.map((sub) => (
-                    <button
-                      key={sub.id}
-                      type="button"
-                      className={`${styles.subTab} ${projectSubTab === sub.id ? styles.subTabActive : ''}`}
-                      onClick={() => setProjectSubTab(sub.id)}
-                    >
-                      {sub.label}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
           ))}
         </nav>
@@ -3037,7 +3248,7 @@ export default function AdminDashboard() {
         <button
           type="button"
           className={`${styles.tab} ${activeTab === 'profile' ? styles.tabActive : ''}`}
-          onClick={() => setActiveTab('profile')}
+          onClick={() => selectTab('profile')}
           style={{ width: '100%', marginTop: '0.35rem' }}
         >
           <span className={styles.tabInner}>الملف الشخصي</span>
@@ -3228,6 +3439,9 @@ export default function AdminDashboard() {
                     placeholder="رقم المشروع أو الخدمة"
                   />
                 </label>
+                <button type="button" className={styles.projectCalendarLinkBtn} onClick={openGoogleCalendar}>
+                  Google Calendar ↗
+                </button>
               </div>
             )}
             {!bookingForm && hasPermission('bookings.add') && (
@@ -3965,81 +4179,81 @@ export default function AdminDashboard() {
                     type="button"
                     className={styles.submitBtn}
                     onClick={saveTask}
-                    disabled={taskEmployeeConflictInfo.selectedConflicts.length > 0}
+                    disabled={taskSaveLoading || taskEmployeeConflictInfo.selectedConflicts.length > 0}
                     title={
                       taskEmployeeConflictInfo.selectedConflicts.length > 0
                         ? 'أزل الموظفين غير المتاحين أو عدّل الفترة قبل الحفظ'
                         : undefined
                     }
                   >
-                    حفظ
+                    {taskSaveLoading ? 'جاري الحفظ…' : 'حفظ'}
                   </button>
-                  <button type="button" className={styles.secondaryBtn} onClick={cancelTaskForm}>إلغاء</button>
+                  <button type="button" className={styles.secondaryBtn} onClick={cancelTaskForm} disabled={taskSaveLoading}>إلغاء</button>
                 </div>
               </div>
             ) : (
               <>
                 <div className={styles.tableWrap}>
-                  <table className={styles.table}>
-                    <thead>
-                      <tr>
-                        <th>id</th>
-                        <th>الاسم</th>
-                        <th>رقم الجوال / البريد</th>
-                        <th>التاريخ</th>
-                        <th>الوقت</th>
-                        <th>الخدمة</th>
-                        <th className={styles.tableStatusCol}>الحالة</th>
-                        <th>آخر التحديثات</th>
-                        {(hasPermission('bookings.edit') || hasPermission('bookings.delete')) && <th>إجراءات</th>}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {displayedBookings.map((b, index) => (
-                        <tr
-                          key={b.id}
-                          className={selectedBookingId == b.id ? styles.taskRowSelected : styles.taskRow}
-                          onClick={() => setSelectedBookingId(selectedBookingId == b.id ? null : b.id)}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => e.key === 'Enter' && setSelectedBookingId(selectedBookingId == b.id ? null : b.id)}
-                        >
-                          <td title={`تسلسل القائمة: ${index + 1}`}>{b.id}</td>
-                          <td>{b.name}</td>
-                          <td>{b.mobile || b.email || '–'}</td>
-                          <td>{b.date}</td>
-                          <td>{b.time || '–'}</td>
-                          <td>{b.subject}</td>
-                          <td className={styles.tableStatusCol} onClick={(e) => e.stopPropagation()}>
-                            <span className={bookingStatusBadgeClass(b.status, styles)} title="تُحدَّث الحالة من تفاصيل المشروع أو من جدول المهام عبر تعديل المهمة">
-                              {getBookingStatusLabel(b.status, STATUS_OPTIONS_BOOKING)}
-                            </span>
-                          </td>
-                          <td
-                            onClick={(e) => e.stopPropagation()}
-                            className={styles.bookingLastUpdatesCell}
-                            title={bookingLastUpdatesById.get(String(b.id)) || ''}
-                          >
-                            {bookingLastUpdatesById.get(String(b.id)) ?? '—'}
-                          </td>
-                          {(hasPermission('bookings.edit') || hasPermission('bookings.delete')) && (
-                            <td onClick={(e) => e.stopPropagation()}>
-                              {hasPermission('bookings.edit') && <button type="button" className={styles.secondaryBtn} onClick={() => editBooking(b)}>تعديل</button>}
-                              {hasPermission('bookings.delete') && <button type="button" className={styles.dangerBtn} onClick={() => deleteBooking(b.id)}>حذف</button>}
-                            </td>
-                          )}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {filteredBookings.length === 0 && (
-                  <p className={styles.empty}>
-                    {visibleBookings.length === 0
-                      ? (seesOnlyAssignedBookings ? 'لا توجد حجوزات معينة لك.' : 'لا توجد حجوزات.')
-                      : 'لا توجد نتائج تطابق البحث.'}
-                  </p>
-                )}
+                      <table className={styles.table}>
+                        <thead>
+                          <tr>
+                            <th>id</th>
+                            <th>الاسم</th>
+                            <th>رقم الجوال / البريد</th>
+                            <th>التاريخ</th>
+                            <th>الوقت</th>
+                            <th>الخدمة</th>
+                            <th className={styles.tableStatusCol}>الحالة</th>
+                            <th>آخر التحديثات</th>
+                            {(hasPermission('bookings.edit') || hasPermission('bookings.delete')) && <th>إجراءات</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {displayedBookings.map((b, index) => (
+                            <tr
+                              key={b.id}
+                              className={selectedBookingId == b.id ? styles.taskRowSelected : styles.taskRow}
+                              onClick={() => setSelectedBookingId(selectedBookingId == b.id ? null : b.id)}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => e.key === 'Enter' && setSelectedBookingId(selectedBookingId == b.id ? null : b.id)}
+                            >
+                              <td title={`تسلسل القائمة: ${index + 1}`}>{b.id}</td>
+                              <td>{b.name}</td>
+                              <td>{b.mobile || b.email || '–'}</td>
+                              <td>{b.date}</td>
+                              <td>{b.time || '–'}</td>
+                              <td>{b.subject}</td>
+                              <td className={styles.tableStatusCol} onClick={(e) => e.stopPropagation()}>
+                                <span className={bookingStatusBadgeClass(b.status, styles)} title="تُحدَّث الحالة من تفاصيل المشروع أو من جدول المهام عبر تعديل المهمة">
+                                  {getBookingStatusLabel(b.status, STATUS_OPTIONS_BOOKING)}
+                                </span>
+                              </td>
+                              <td
+                                onClick={(e) => e.stopPropagation()}
+                                className={styles.bookingLastUpdatesCell}
+                                title={bookingLastUpdatesById.get(String(b.id)) || ''}
+                              >
+                                {bookingLastUpdatesById.get(String(b.id)) ?? '—'}
+                              </td>
+                              {(hasPermission('bookings.edit') || hasPermission('bookings.delete')) && (
+                                <td onClick={(e) => e.stopPropagation()}>
+                                  {hasPermission('bookings.edit') && <button type="button" className={styles.secondaryBtn} onClick={() => editBooking(b)}>تعديل</button>}
+                                  {hasPermission('bookings.delete') && <button type="button" className={styles.dangerBtn} onClick={() => deleteBooking(b.id)}>حذف</button>}
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {filteredBookings.length === 0 && (
+                      <p className={styles.empty}>
+                        {visibleBookings.length === 0
+                          ? (seesOnlyAssignedBookings ? 'لا توجد حجوزات معينة لك.' : 'لا توجد حجوزات.')
+                          : 'لا توجد نتائج تطابق البحث.'}
+                      </p>
+                    )}
 
                 {/* عند النقر على المشروع: تفاصيل المشروع ثم جدول إدارة المهام ثم جدول المنتجات وحجز الموارد */}
                 {selectedBooking && (
@@ -5648,57 +5862,176 @@ export default function AdminDashboard() {
               </div>
             </div>
 
+            <GoogleCalendarConnect
+              isSuperAdmin={isSuperAdmin || role === 'super_admin'}
+              onConnectedChange={setGoogleCalendarConnected}
+            />
+
             {/* بطاقة: تغيير كلمة المرور */}
             <div className={styles.profileCard}>
-              <h3 className={styles.profileCardTitle}>تغيير كلمة المرور</h3>
+              <h3 className={styles.profileCardTitle}>
+                {pwRecoveryMode ? 'استعادة كلمة المرور عبر البريد' : 'تغيير كلمة المرور'}
+              </h3>
 
-              <div className={styles.profilePasswordFields}>
-                <div className={styles.profileField}>
-                  <label className={styles.profileLabel}>كلمة المرور الحالية</label>
-                  <input
-                    className={styles.profileInput}
-                    type="password"
-                    value={pwForm.current}
-                    onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })}
-                    placeholder="••••••••"
-                    dir="ltr"
-                  />
-                </div>
+              {!pwRecoveryMode ? (
+                <>
+                  <div className={styles.profilePasswordFields}>
+                    <div className={styles.profileField}>
+                      <label className={styles.profileLabel}>كلمة المرور الحالية</label>
+                      <input
+                        className={styles.profileInput}
+                        type="password"
+                        value={pwForm.current}
+                        onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })}
+                        placeholder="••••••••"
+                        dir="ltr"
+                      />
+                    </div>
 
-                <div className={styles.profileField}>
-                  <label className={styles.profileLabel}>كلمة المرور الجديدة</label>
-                  <input
-                    className={styles.profileInput}
-                    type="password"
-                    value={pwForm.next}
-                    onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })}
-                    placeholder="6 أحرف على الأقل"
-                    dir="ltr"
-                  />
-                </div>
+                    <div className={styles.profileField}>
+                      <label className={styles.profileLabel}>كلمة المرور الجديدة</label>
+                      <input
+                        className={styles.profileInput}
+                        type="password"
+                        value={pwForm.next}
+                        onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })}
+                        placeholder="8 أحرف على الأقل"
+                        dir="ltr"
+                      />
+                    </div>
 
-                <div className={styles.profileField}>
-                  <label className={styles.profileLabel}>تأكيد كلمة المرور الجديدة</label>
-                  <input
-                    className={styles.profileInput}
-                    type="password"
-                    value={pwForm.confirm}
-                    onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })}
-                    placeholder="أعد كتابة كلمة المرور"
-                    dir="ltr"
-                  />
-                </div>
-              </div>
+                    <div className={styles.profileField}>
+                      <label className={styles.profileLabel}>تأكيد كلمة المرور الجديدة</label>
+                      <input
+                        className={styles.profileInput}
+                        type="password"
+                        value={pwForm.confirm}
+                        onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })}
+                        placeholder="أعد كتابة كلمة المرور"
+                        dir="ltr"
+                      />
+                    </div>
+                  </div>
 
-              {pwMsg && (
-                <p className={pwMsg.startsWith('✓') ? styles.profileSuccess : styles.profileError}>
-                  {pwMsg}
-                </p>
+                  {pwMsg && (
+                    <p className={pwMsg.startsWith('✓') ? styles.profileSuccess : styles.profileError}>
+                      {pwMsg}
+                    </p>
+                  )}
+
+                  <div className={styles.profileActions}>
+                    <button type="button" className={styles.primaryBtn} onClick={saveNewPassword}>تغيير كلمة المرور</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {pwRecoveryStep === 'email' && (
+                    <div className={styles.profilePasswordFields}>
+                      <p className={styles.profileRecoveryHint}>
+                        أدخل بريدك وسنرسل لك رمزاً مكوّناً من 4 أرقام.
+                      </p>
+                      <div className={styles.profileField}>
+                        <label className={styles.profileLabel}>البريد الإلكتروني</label>
+                        <input
+                          className={styles.profileInput}
+                          type="email"
+                          value={pwRecoveryEmail}
+                          onChange={(e) => setPwRecoveryEmail(e.target.value)}
+                          placeholder="example@email.com"
+                          dir="ltr"
+                        />
+                      </div>
+                      <div className={styles.profileActions}>
+                        <button type="button" className={styles.secondaryBtn} onClick={cancelPasswordRecovery}>إلغاء</button>
+                        <button type="button" className={styles.primaryBtn} onClick={handlePwRecoverySendCode} disabled={pwRecoveryLoading}>
+                          إرسال الرمز
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {pwRecoveryStep === 'code' && (
+                    <div className={styles.profilePasswordFields}>
+                      <p className={styles.profileRecoveryHint}>
+                        تم إرسال رمز إلى <strong dir="ltr">{pwRecoveryEmail}</strong>
+                      </p>
+                      <div className={styles.profileCodeInputs}>
+                        {pwRecoveryCode.map((digit, idx) => (
+                          <input
+                            key={idx}
+                            ref={pwRecoveryCodeRefs[idx]}
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={1}
+                            className={styles.profileCodeBox}
+                            value={digit}
+                            onChange={(e) => handlePwRecoveryCodeInput(idx, e.target.value)}
+                            dir="ltr"
+                          />
+                        ))}
+                      </div>
+                      <div className={styles.profileActions}>
+                        <button type="button" className={styles.secondaryBtn} onClick={() => setPwRecoveryStep('email')}>← رجوع</button>
+                        <button type="button" className={styles.primaryBtn} onClick={handlePwRecoveryVerifyCode} disabled={pwRecoveryLoading}>
+                          تأكيد الرمز
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className={`${styles.profileResendBtn} ${pwRecoveryTimer > 0 ? styles.profileResendDisabled : ''}`}
+                        onClick={() => { if (pwRecoveryTimer <= 0) handlePwRecoverySendCode(); }}
+                        disabled={pwRecoveryTimer > 0}
+                      >
+                        {pwRecoveryTimer > 0 ? `إعادة الإرسال بعد ${pwRecoveryTimer}ث` : 'إعادة إرسال الرمز'}
+                      </button>
+                    </div>
+                  )}
+
+                  {pwRecoveryStep === 'reset' && (
+                    <form className={styles.profilePasswordFields} onSubmit={handlePwRecoveryReset}>
+                      <p className={styles.profileRecoveryHint}>
+                        لديك دقيقتان لحفظ كلمة المرور الجديدة بعد تأكيد الرمز.
+                      </p>
+                      <div className={styles.profileField}>
+                        <label className={styles.profileLabel}>كلمة المرور الجديدة</label>
+                        <input
+                          className={styles.profileInput}
+                          type="password"
+                          value={pwRecoveryNew}
+                          onChange={(e) => setPwRecoveryNew(e.target.value)}
+                          placeholder="8 أحرف على الأقل"
+                          dir="ltr"
+                          autoComplete="new-password"
+                        />
+                      </div>
+                      <div className={styles.profileField}>
+                        <label className={styles.profileLabel}>تأكيد كلمة المرور الجديدة</label>
+                        <input
+                          className={styles.profileInput}
+                          type="password"
+                          value={pwRecoveryConfirm}
+                          onChange={(e) => setPwRecoveryConfirm(e.target.value)}
+                          placeholder="أعد كتابة كلمة المرور"
+                          dir="ltr"
+                          autoComplete="new-password"
+                        />
+                      </div>
+                      <div className={styles.profileActions}>
+                        <button type="button" className={styles.secondaryBtn} onClick={() => setPwRecoveryStep('code')}>← رجوع</button>
+                        <button type="submit" className={styles.primaryBtn} disabled={pwRecoveryLoading}>
+                          حفظ كلمة المرور
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {pwMsg && (
+                    <p className={pwMsg.startsWith('✓') ? styles.profileSuccess : styles.profileError}>
+                      {pwMsg}
+                    </p>
+                  )}
+                </>
               )}
-
-              <div className={styles.profileActions}>
-                <button className={styles.primaryBtn} onClick={saveNewPassword}>تغيير كلمة المرور</button>
-              </div>
             </div>
           </div>
         )}

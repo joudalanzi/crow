@@ -9,6 +9,7 @@ import NotificationReportPage from './pages/NotificationReportPage';
 import AttendanceDashboardPage from './pages/AttendanceDashboardPage';
 import AttendanceScannerPage from './pages/AttendanceScannerPage';
 import SurveyAdminPage from './pages/SurveyAdminPage';
+import GoogleCalendarCallbackPage from './pages/GoogleCalendarCallbackPage';
 import RsvpPage from './pages/RsvpPage';
 import SurveyPage from './pages/SurveyPage';
 
@@ -66,6 +67,10 @@ export default function App() {
             <AttendanceScannerPage />
           </ProtectedDashboard>
         }
+      />
+      <Route
+        path="/admin/google-calendar/callback"
+        element={<GoogleCalendarCallbackPage />}
       />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

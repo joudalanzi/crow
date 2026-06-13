@@ -194,6 +194,18 @@ export function normalizeCrowdListResponse(res) {
   return [];
 }
 const put  = (path, body, fetchOpts)  => request('PUT',    path, body, fetchOpts);
+
+/** استخراج رسالة خطأ من استجابة الـ API (422 وغيرها) */
+export function extractApiErrorMessage(err, fallback = '') {
+  const data = err?.data;
+  if (!data) return fallback;
+  if (typeof data.message === 'string' && data.message.trim()) return data.message;
+  if (data.errors && typeof data.errors === 'object') {
+    const first = Object.values(data.errors).flat().find((m) => typeof m === 'string' && m.trim());
+    if (first) return first;
+  }
+  return fallback;
+}
 const patch = (path, body, fetchOpts) => request('PATCH',  path, body, fetchOpts);
 const del  = (path, fetchOpts)        => request('DELETE', path, undefined, fetchOpts);
 const postForm = (path, formData) => requestForm('POST', path, formData);
@@ -541,6 +553,12 @@ export const adminApi = {
   createCrowdsSurveyDispatch: (bookingId, data) => post(`/admin/bookings/${bookingId}/crowds/survey-dispatches`, data || {}),
   crowdsSurveyDispatchTargets: (bookingId, dispatchId) => get(`/admin/bookings/${bookingId}/crowds/survey-dispatches/${dispatchId}/targets`),
   deleteCrowdsSurveyDispatch: (bookingId, dispatchId) => del(`/admin/bookings/${bookingId}/crowds/survey-dispatches/${dispatchId}`),
+
+  // Google Calendar — مزامنة المشاريع (يتطلب تفعيل الباكند)
+  googleCalendarStatus:    () => get('/admin/google-calendar/status'),
+  googleCalendarConnect: () => get('/admin/google-calendar/connect'),
+  googleCalendarDisconnect: () => del('/admin/google-calendar/disconnect'),
+  googleCalendarSync:    () => post('/admin/google-calendar/sync', {}),
 };
 
 // ─── Super Admin: طابور التصعيد (employess + isSuperAdmin على المسارات) ───
@@ -551,6 +569,13 @@ export const superAdminApi = {
 
 // ─── Employee (employess guard) ──────────────────────────
 export const employeeApi = {
+  updateProfile: (data) => put('/employee/profile', data),
+  changePassword: (old_password, new_password) =>
+    post('/employee/profile/change-password', {
+      old_password,
+      new_password,
+      new_password_confirmation: new_password,
+    }),
   /** مهام الموظف الحالي (للعرض مع المشاريع المرتبطة) */
   tasks: (perPage) => get(`/employee/tasks?per_page=${perPage || 200}&page=1`),
   /** تعليم مشروع معيّن كمكتمل (صلاحية bookings.completeAssigned + تعيين على مهمة) */

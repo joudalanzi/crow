@@ -151,13 +151,13 @@ export default function AdminLogin() {
     if (!pwValid) { setResetError('كلمة السر لا تستوفي الشروط المطلوبة'); return; }
     if (newPw !== confirmPw) { setResetError('كلمتا السر غير متطابقتين'); return; }
     setFpLoading(true);
-    const ok = await resetPassword(fpEmail.trim(), resetToken, newPw);
+    const result = await resetPassword(fpEmail.trim(), resetToken, newPw);
     setFpLoading(false);
-    if (ok) {
+    if (result?.ok) {
       setResetDone(true);
       setTimeout(() => backToLogin(), 2000);
     } else {
-      setResetError('حدث خطأ، تأكد من البريد الإلكتروني وأعد المحاولة');
+      setResetError(result?.message || 'حدث خطأ، تأكد من البريد الإلكتروني وأعد المحاولة');
     }
   };
 
@@ -291,7 +291,7 @@ export default function AdminLogin() {
           {/* ── خطوة 3: إعادة تعيين كلمة السر ── */}
           {step === 'reset' && !resetDone && (
             <>
-              <button type="button" className={styles.backBtn} onClick={() => setStep('code')}>← رجوع</button>
+              <button type="button" className={styles.backBtn} onClick={() => { setResetToken(''); setStep('code'); }}>← رجوع</button>
               <h1 className={styles.title}>كلمة سر جديدة</h1>
               <p className={styles.stepDesc}>اختر كلمة سر قوية لحماية حسابك.</p>
               <form className={styles.form} onSubmit={handleReset}>

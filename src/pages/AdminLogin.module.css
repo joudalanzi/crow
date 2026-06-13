@@ -244,16 +244,25 @@
   border-color: transparent;
 }
 
-/* حقل كلمة السر مع زر العين */
+/* حقل كلمة السر مع زر عرض/إخفاء (نص فقط) */
 .pwWrapper {
   position: relative;
   display: flex;
   align-items: center;
 }
-.pwWrapper .input { padding-left: 3.35rem; }
+.pwWrapper .input { padding-inline-start: 3.35rem; }
+.pwWrapper input[type='password']::-ms-reveal,
+.pwWrapper input[type='password']::-ms-clear {
+  display: none;
+}
+.pwWrapper input[type='password']::-webkit-credentials-auto-fill-button {
+  display: none !important;
+  visibility: hidden;
+  pointer-events: none;
+}
 .eyeBtn {
   position: absolute;
-  left: 0.75rem;
+  inset-inline-start: 0.75rem;
   background: none;
   border: none;
   cursor: pointer;

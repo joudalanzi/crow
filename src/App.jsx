@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import HomePage from './pages/HomePage';
 import BlogPage from './pages/BlogPage';
+import BlogPostPage from './pages/BlogPostPage';
 import AdminLogin from './pages/AdminLogin';
 import AdminDashboard from './pages/AdminDashboard';
 import NotificationReportPage from './pages/NotificationReportPage';
@@ -24,7 +25,12 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<HomePage />} />
+      <Route path="/about" element={<HomePage />} />
+      <Route path="/services" element={<HomePage />} />
+      <Route path="/contact" element={<HomePage />} />
+      <Route path="/why-us" element={<HomePage />} />
       <Route path="/blog" element={<BlogPage />} />
+      <Route path="/blog/:articleId" element={<BlogPostPage />} />
       <Route path="/rsvp" element={<RsvpPage />} />
       <Route path="/survey" element={<SurveyPage />} />
       <Route path="/admin/login" element={<AdminLogin />} />

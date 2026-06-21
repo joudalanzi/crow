@@ -55,7 +55,8 @@ export const ALL_PERMISSIONS = {
   'attendance.scan':       'لوحة الحضور + ماسح QR (الدخول/الرفض)',
   'bookings.delete':       'حذف مشروع',
   'bookings.changeStatus': 'تغيير حالة المشروع',
-  'bookings.completeAssigned': 'إغلاق المشروع المعيّن (مكتمل)',
+  'bookings.completeAssigned': 'تم الانتهاء — إرسال المشروع للمراجعة',
+  'bookings.reviewCompletion': 'اعتماد إتمام المشروع',
   'bookings.editTaskDate': 'تعديل تاريخ ووقت المهمة',
   'bookings.registry': 'سجل الحجوزات (عرض حجوزات الموارد لكل موظف)',
   // المهام
@@ -114,6 +115,9 @@ export const ALL_PERMISSIONS = {
   'blog.add':    'إضافة مقال',
   'blog.edit':   'تعديل مقال',
   'blog.delete': 'حذف مقال',
+  // تحسين محركات البحث (SEO)
+  'seo.view': 'عرض إعدادات السيو',
+  'seo.edit': 'تعديل إعدادات السيو',
   // الصلاحيات
   'permissions.view': 'عرض صلاحيات المستخدمين',
   'permissions.edit': 'تعديل دور/صلاحية أي مستخدم',
@@ -124,7 +128,7 @@ export const ALL_PERMISSIONS = {
 
 // مجموعات الصلاحيات للعرض في واجهة الإدارة
 export const PERMISSION_GROUPS = [
-  { label: 'المشاريع',             keys: ['bookings.view','bookings.viewAssigned','bookings.add','bookings.edit','bookings.delete','bookings.changeStatus','bookings.completeAssigned','bookings.editTaskDate','bookings.registry'] },
+  { label: 'المشاريع',             keys: ['bookings.view','bookings.viewAssigned','bookings.add','bookings.edit','bookings.delete','bookings.changeStatus','bookings.completeAssigned','bookings.reviewCompletion','bookings.editTaskDate','bookings.registry'] },
   { label: 'الحشود والدعوات',       keys: ['crowds.manage'] },
   { label: 'الحضور',               keys: ['attendance.scan'] },
   { label: 'المهام',               keys: ['tasks.add','tasks.edit','tasks.delete','tasks.changeStatus'] },
@@ -135,6 +139,7 @@ export const PERMISSION_GROUPS = [
   { label: 'الموظفين',             keys: ['users.view','users.add','users.edit','users.delete'] },
   { label: 'الفعاليات والخدمات',   keys: ['services.view','services.add','services.edit','services.delete','booking_services.view','booking_services.add','booking_services.edit','booking_services.delete','services.galleryAdd','services.galleryEdit','services.galleryDelete','services.virtualAdd','services.virtualEdit','services.virtualDelete'] },
   { label: 'المدونة',              keys: ['blog.view','blog.add','blog.edit','blog.delete'] },
+  { label: 'تحسين محركات البحث',   keys: ['seo.view','seo.edit'] },
   { label: 'الصلاحيات',            keys: ['permissions.view','permissions.edit'] },
   { label: 'المرفقات',              keys: ['attachments.upload', 'attachments.edit'] },
 ];
@@ -145,7 +150,7 @@ const allTrue = Object.fromEntries(Object.keys(ALL_PERMISSIONS).map((k) => [k, t
 export const DEFAULT_ROLE_PERMISSIONS = {
   super_admin: { ...allTrue },
   admin: {
-    'bookings.view': true, 'bookings.add': true, 'bookings.edit': true, 'bookings.delete': true, 'bookings.changeStatus': true, 'bookings.editTaskDate': true, 'bookings.registry': true,
+    'bookings.view': true, 'bookings.add': true, 'bookings.edit': true, 'bookings.delete': true, 'bookings.changeStatus': true, 'bookings.reviewCompletion': true, 'bookings.editTaskDate': true, 'bookings.registry': true,
     'crowds.manage': true,
     'attendance.scan': true,
     'tasks.add': true, 'tasks.edit': true, 'tasks.delete': true, 'tasks.changeStatus': true,
@@ -158,12 +163,13 @@ export const DEFAULT_ROLE_PERMISSIONS = {
     'booking_services.view': true, 'booking_services.add': true, 'booking_services.edit': true, 'booking_services.delete': true,
     'services.galleryAdd': true, 'services.galleryEdit': true, 'services.galleryDelete': true, 'services.virtualAdd': true, 'services.virtualEdit': true, 'services.virtualDelete': true,
     'blog.view': true, 'blog.add': true, 'blog.edit': true, 'blog.delete': true,
+    'seo.view': true, 'seo.edit': true,
     'permissions.view': false, 'permissions.edit': false,
     'attachments.upload': true,
     'attachments.edit': true,
   },
   supervisor: {
-    'bookings.view': true, 'bookings.add': false, 'bookings.edit': true, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.editTaskDate': true, 'bookings.registry': true,
+    'bookings.view': true, 'bookings.add': false, 'bookings.edit': true, 'bookings.delete': false, 'bookings.changeStatus': false, 'bookings.reviewCompletion': true, 'bookings.editTaskDate': true, 'bookings.registry': true,
     'crowds.manage': true,
     'attendance.scan': true,
     'tasks.add': true, 'tasks.edit': true, 'tasks.delete': true, 'tasks.changeStatus': true,

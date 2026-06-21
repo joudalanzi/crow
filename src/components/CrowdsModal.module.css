@@ -96,6 +96,44 @@
   padding: 10px;
 }
 
+.socialRowCenter {
+  grid-column: 1 / -1;
+  width: calc((100% - 10px) / 2);
+  max-width: 100%;
+  justify-self: center;
+}
+
+@media (max-width: 720px) {
+  .socialRowCenter {
+    width: 100%;
+  }
+}
+
+.socialRow_instagram {
+  background: linear-gradient(145deg, rgba(131, 58, 180, 0.22), rgba(253, 29, 29, 0.14), rgba(252, 175, 69, 0.16));
+  border-color: rgba(225, 48, 108, 0.38);
+}
+
+.socialRow_snapchat {
+  background: rgba(255, 252, 0, 0.18);
+  border-color: rgba(255, 220, 0, 0.45);
+}
+
+.socialRow_tiktok {
+  background: linear-gradient(145deg, rgba(37, 244, 238, 0.16), rgba(254, 44, 85, 0.14));
+  border-color: rgba(254, 44, 85, 0.32);
+}
+
+.socialRow_x {
+  background: rgba(15, 20, 25, 0.72);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.socialRow_linkedin {
+  background: rgba(10, 102, 194, 0.2);
+  border-color: rgba(10, 102, 194, 0.42);
+}
+
 .socialHeader {
   display: flex;
   align-items: center;
@@ -376,3 +414,513 @@ select.input option {
   font-size: 12px;
 }
 
+/* ─── ثيم لوحة الإدارة (استبيان من تبويب المشاريع) ─── */
+.overlayAdmin {
+  background: rgba(31, 41, 55, 0.35);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(20px, 5vh, 40px);
+  box-sizing: border-box;
+}
+
+.modalAdmin {
+  background: var(--bg-white);
+  color: var(--text-primary);
+  border: 1px solid var(--border-light);
+  box-shadow: var(--shadow-card);
+  margin: auto;
+  width: min(980px, 96vw);
+  max-height: min(92vh, 900px);
+  overflow: auto;
+}
+
+.nestedDialogPanel {
+  width: min(980px, 96vw);
+  max-height: min(86vh, 900px);
+  overflow: auto;
+  margin: 0;
+}
+
+.nestedDialogPanelAdmin {
+  width: min(980px, 96vw);
+  max-height: min(86vh, 900px);
+  overflow: auto;
+  margin: 0;
+  background: var(--bg-white);
+  color: var(--text-primary);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: 16px;
+}
+
+.popupOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  z-index: 10005;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.rsvpStatsGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.rsvpStatCard {
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  padding: 12px 14px;
+  text-align: center;
+}
+
+.rsvpStatLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.72);
+  margin-bottom: 4px;
+}
+
+.rsvpStatValue {
+  font-size: 1.5rem;
+  font-weight: 900;
+  color: #fff;
+}
+
+.rsvpStatYes {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.rsvpStatNo {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.rsvpStatPending {
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.rsvpStatChanged {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.rsvpSection {
+  margin-top: 14px;
+}
+
+.rsvpSectionTitle {
+  font-size: 14px;
+  font-weight: 900;
+  margin-bottom: 8px;
+}
+
+.rsvpSectionYes {
+  color: #86efac;
+}
+
+.rsvpSectionNo {
+  color: #fca5a5;
+}
+
+.rsvpSectionPending {
+  color: rgba(226, 232, 240, 0.85);
+}
+
+.rsvpSectionChanged {
+  color: #fbbf24;
+}
+
+.adminSurveyRoot .surveyNestedOverlay {
+  position: static;
+  inset: auto;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  z-index: auto;
+  display: block;
+  padding: 0;
+}
+
+.adminSurveyRoot .surveyNestedPanel {
+  width: 100%;
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  text-align: right;
+}
+
+.adminSurveyRoot .title,
+.adminSurveyRoot .subtitle,
+.adminSurveyRoot .dropTitle,
+.adminSurveyRoot .photosTitle,
+.adminSurveyRoot .logosTitle {
+  color: var(--text-primary);
+}
+
+.adminSurveyRoot .subtitle,
+.adminSurveyRoot .muted,
+.adminSurveyRoot .dropHint,
+.adminSurveyRoot .logoMeta,
+.adminSurveyRoot .reminderCardText {
+  color: var(--text-secondary);
+}
+
+.adminSurveyRoot .input {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-light);
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.adminSurveyRoot .input:hover:not(:disabled) {
+  background: #eceff3;
+  border-color: #d1d5db;
+}
+
+.adminSurveyRoot .input:focus {
+  background: #e5e7eb;
+  border-color: #94a3b8;
+  box-shadow: 0 0 0 3px rgba(75, 85, 99, 0.1);
+  outline: none;
+}
+
+.adminSurveyRoot select.input {
+  background: var(--bg-card);
+}
+
+.adminSurveyRoot select.input:hover:not(:disabled) {
+  background: #eceff3;
+}
+
+.adminSurveyRoot select.input:focus {
+  background: #e5e7eb;
+}
+
+.adminSurveyRoot select.input option {
+  background: var(--bg-white);
+  color: var(--text-primary);
+}
+
+.adminSurveyRoot .btn {
+  background: var(--accent-btn);
+  color: #fff;
+  border-radius: var(--radius);
+}
+
+.adminSurveyRoot .btn:hover:not(:disabled) {
+  background: var(--accent-btn-hover);
+}
+
+.adminSurveyRoot .btnSecondary {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-light);
+}
+
+.adminSurveyRoot .btnSecondary:hover:not(:disabled) {
+  background: #e5e7eb;
+}
+
+.adminSurveyRoot .btnSecondary:focus-visible {
+  background: #e5e7eb;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(75, 85, 99, 0.1);
+}
+
+.adminSurveyRoot .btnDanger,
+.adminSurveyRoot .logoDel {
+  background: #dc2626;
+  color: #fff;
+}
+
+.adminSurveyRoot .closeBtn {
+  background: var(--bg-white);
+  color: var(--text-primary);
+  border: 1px solid var(--border-light);
+}
+
+.adminSurveyRoot .checkboxes {
+  color: var(--text-secondary);
+}
+
+.adminSurveyRoot .tableWrap {
+  border: 1px solid var(--border-light);
+  background: var(--bg-white);
+}
+
+.adminSurveyRoot .table th {
+  background: var(--bg-main);
+  color: var(--text-primary);
+}
+
+.adminSurveyRoot .table th,
+.adminSurveyRoot .table td {
+  border-bottom: 1px solid var(--border-light);
+  color: var(--text-primary);
+}
+
+.adminSurveyRoot .reminderCard,
+.adminSurveyRoot .logoCard,
+.adminSurveyRoot .logosWrap {
+  background: var(--bg-white);
+  border: 1px solid var(--border-light);
+}
+
+.adminSurveyRoot .socialRow_instagram {
+  background: linear-gradient(145deg, rgba(225, 48, 108, 0.12), rgba(252, 175, 69, 0.14));
+  border-color: rgba(225, 48, 108, 0.28);
+}
+
+.adminSurveyRoot .socialRow_snapchat {
+  background: rgba(255, 252, 0, 0.35);
+  border-color: rgba(255, 193, 7, 0.55);
+}
+
+.adminSurveyRoot .socialRow_tiktok {
+  background: linear-gradient(145deg, rgba(37, 244, 238, 0.14), rgba(254, 44, 85, 0.1));
+  border-color: rgba(254, 44, 85, 0.25);
+}
+
+.adminSurveyRoot .socialRow_x {
+  background: rgba(15, 20, 25, 0.07);
+  border-color: rgba(15, 20, 25, 0.18);
+}
+
+.adminSurveyRoot .socialRow_linkedin {
+  background: rgba(10, 102, 194, 0.12);
+  border-color: rgba(10, 102, 194, 0.32);
+}
+
+.adminSurveyRoot .hint {
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.adminSurveyRoot .dropZone {
+  background: var(--bg-main);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.adminSurveyRoot .dropHint {
+  color: var(--text-muted);
+}
+
+.adminSurveyRoot .socialIconBtn {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  color: var(--text-primary);
+}
+
+.adminSurveyRoot .socialIconBtn:hover {
+  background: #e5e7eb;
+  border-color: #94a3b8;
+  color: var(--text-primary);
+}
+
+.adminSurveyRoot .socialIconBtnDisabled {
+  background: var(--bg-main);
+  border: 1px solid var(--border-light);
+  color: var(--text-muted);
+}
+
+.adminSurveyRoot .socialLink {
+  color: var(--accent-btn);
+}
+
+.adminSurveyRoot .socialLinkMuted {
+  color: var(--text-muted);
+}
+
+.adminSurveyRoot .logoImg {
+  background: var(--bg-white);
+  border: 1px solid var(--border-light);
+}
+
+.adminSurveyRoot .footer {
+  color: var(--text-secondary);
+}
+
+.adminSurveyRoot .nestedDialogPanelAdmin {
+  background: var(--bg-white);
+  color: var(--text-primary);
+}
+
+.adminSurveyRoot .rsvpStatCard {
+  background: var(--bg-main);
+  border: 1px solid var(--border-light);
+}
+
+.adminSurveyRoot .rsvpStatLabel {
+  color: var(--text-secondary);
+}
+
+.adminSurveyRoot .rsvpStatValue {
+  color: var(--text-primary);
+}
+
+.adminSurveyRoot .rsvpStatYes {
+  border-color: rgba(22, 163, 74, 0.28);
+  background: rgba(22, 163, 74, 0.08);
+}
+
+.adminSurveyRoot .rsvpStatNo {
+  border-color: rgba(220, 38, 38, 0.28);
+  background: rgba(220, 38, 38, 0.08);
+}
+
+.adminSurveyRoot .rsvpStatPending {
+  border-color: rgba(100, 116, 139, 0.28);
+  background: rgba(100, 116, 139, 0.08);
+}
+
+.adminSurveyRoot .rsvpStatChanged {
+  border-color: rgba(217, 119, 6, 0.28);
+  background: rgba(217, 119, 6, 0.08);
+}
+
+.adminSurveyRoot .rsvpSectionYes {
+  color: #15803d;
+}
+
+.adminSurveyRoot .rsvpSectionNo {
+  color: #b91c1c;
+}
+
+.adminSurveyRoot .rsvpSectionPending {
+  color: var(--text-secondary);
+}
+
+.adminSurveyRoot .rsvpSectionChanged {
+  color: #b45309;
+}
+
+@media (max-width: 768px) {
+  .overlay {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .overlayAdmin {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .modal {
+    width: 100%;
+    max-height: none;
+    min-height: 100dvh;
+    border-radius: 0;
+    padding: 12px;
+  }
+
+  .modalAdmin {
+    width: 100%;
+    max-height: none;
+    min-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .headerActions {
+    justify-content: flex-end;
+  }
+
+  .dropZone {
+    padding: 12px;
+  }
+
+  .tableWrap {
+    margin-top: 10px;
+  }
+
+  .table {
+    min-width: 520px;
+  }
+
+  .table th,
+  .table td {
+    padding: 8px 6px;
+    font-size: 12px;
+  }
+
+  .input {
+    min-width: 0;
+  }
+
+  .smallInput {
+    min-width: 0;
+  }
+
+  .nestedDialogPanel {
+    width: 100%;
+    max-height: none;
+    min-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .logosGrid {
+    justify-content: center;
+  }
+
+  .logoCard {
+    width: min(168px, 46vw);
+  }
+
+  .footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .footer .btn,
+  .footer .btnSecondary {
+    width: 100%;
+    text-align: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .socialGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .socialRowCenter {
+    width: 100%;
+  }
+
+  .rsvpStatsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .title {
+    font-size: 16px;
+  }
+
+  .subtitle {
+    font-size: 12px;
+  }
+}

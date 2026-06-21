@@ -1,6 +1,6 @@
 .section {
   background: var(--bg-main);
-  padding: 5rem 2rem;
+  padding: 5rem 1.5rem;
 }
 
 .wrapper {
@@ -18,84 +18,269 @@
 }
 
 .title {
-  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  font-size: clamp(1.75rem, 3vw, 2.35rem);
   font-weight: 800;
   color: var(--text-primary);
   margin-bottom: 0.5rem;
 }
 
 .titleLine {
-  width: 80px;
+  width: 72px;
   height: 3px;
   background: var(--text-primary);
-  margin: 0 auto 3.5rem;
+  margin: 0 auto 2.75rem;
   border-radius: 2px;
 }
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 2rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.25rem;
+  align-items: stretch;
 }
 
-.card {
-  background: var(--bg-card);
-  border-radius: var(--radius-lg);
-  padding: 2rem;
-  text-align: right;
-  transition: box-shadow 0.25s ease, transform 0.25s ease;
+.cardScene {
+  perspective: 1100px;
+  height: 100%;
+  min-height: 280px;
+  transition: transform 0.35s ease;
 }
 
-.card:hover {
-  box-shadow: var(--shadow-soft);
-  transform: translateY(-2px);
+.cardSceneActive {
+  transform: translateZ(12px);
+  z-index: 2;
+  position: relative;
 }
 
-.iconWrap {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
+.cardFlip {
+  width: 100%;
+  height: 100%;
+  min-height: 280px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: inherit;
+  font: inherit;
+  color: inherit;
+  display: block;
+}
+
+.cardFlip:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 4px;
+  border-radius: 14px;
+}
+
+.cardInner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 280px;
+  transform-style: preserve-3d;
+  transition: transform 0.65s cubic-bezier(0.4, 0.2, 0.2, 1);
+}
+
+.flipped .cardInner {
+  transform: rotateY(180deg);
+}
+
+.cardFaceFront,
+.cardFaceBack {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.08);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.cardScene:hover .cardFaceFront,
+.cardScene:hover .cardFaceBack {
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+
+.cardFaceFront {
   background: var(--bg-white);
+  display: flex;
+  flex-direction: column;
+}
+
+.cardFaceBack {
+  transform: rotateY(180deg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 1.25rem;
+  text-align: center;
+  background: linear-gradient(165deg, #e8ebf0 0%, #d5dce5 100%);
+  border-color: rgba(31, 41, 55, 0.1);
+}
+
+.cardMedia {
+  position: relative;
+  height: 148px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 1.25rem;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
 }
 
-.iconWrap svg {
-  width: 28px;
-  height: 28px;
-  color: var(--text-primary);
+.cardMediaHasImage {
+  background: var(--bg-card);
+}
+
+.cardImage {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+.cardMediaHasImage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0),
+    rgba(31, 41, 55, 0.08)
+  );
+}
+
+.mediaIcon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--bg-white);
+  color: var(--accent-btn);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-soft);
+  border: 1px solid var(--border-light);
+}
+
+.mediaIcon svg {
+  width: 26px;
+  height: 26px;
+  color: var(--accent-btn);
+}
+
+/* تدرجات محايدة متناسقة مع ألوان الموقع (رمادي / slate) */
+.accentGreen {
+  background: linear-gradient(165deg, #f8f8fc 0%, #eceff4 100%);
+}
+
+.accentBlue {
+  background: linear-gradient(165deg, #f4f5f7 0%, #e8ebf0 100%);
+}
+
+.accentOrange {
+  background: linear-gradient(165deg, #f0f2f5 0%, #e3e7ed 100%);
+}
+
+.accentPurple {
+  background: linear-gradient(165deg, #eceef2 0%, #dfe4eb 100%);
+}
+
+.cardBody {
+  flex: 1;
+  padding: 1.15rem 1rem 1.25rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.35rem;
 }
 
 .cardTitle {
-  font-size: 1.15rem;
+  font-size: 1rem;
   font-weight: 700;
   color: var(--text-primary);
-  margin-bottom: 0.5rem;
+  margin: 0;
+  line-height: 1.45;
 }
 
-.cardDesc {
-  font-size: 0.95rem;
-  color: var(--text-secondary);
-  line-height: 1.6;
+.cardHint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.backTitle {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin: 0 0 0.75rem;
+  line-height: 1.4;
+}
+
+.backDesc {
+  font-size: 0.9rem;
+  color: #4b5563;
+  line-height: 1.75;
+  margin: 0 0 1rem;
+  max-width: 28ch;
+}
+
+.backHint {
+  font-size: 0.72rem;
+  color: #64748b;
+  font-weight: 600;
+  opacity: 0.95;
 }
 
 @media (max-width: 1024px) {
   .grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.15rem;
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 560px) {
+  .section {
+    padding: 3.5rem 1rem;
+  }
+
   .grid {
     grid-template-columns: 1fr;
     max-width: 360px;
     margin: 0 auto;
   }
 
-  .section {
-    padding: 3.5rem 1.5rem;
+  .cardScene,
+  .cardFlip,
+  .cardInner {
+    min-height: 270px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cardInner {
+    transition: none;
+  }
+
+  .flipped .cardInner {
+    transform: none;
+  }
+
+  .cardFaceBack {
+    transform: none;
+    display: none;
+  }
+
+  .flipped .cardFaceFront {
+    display: none;
+  }
+
+  .flipped .cardFaceBack {
+    display: flex;
   }
 }

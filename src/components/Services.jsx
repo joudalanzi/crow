@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { useScrollReveal } from '../hooks/useScrollReveal';
 import { useAppData } from '../context/AppDataContext';
+import { DEFAULT_SERVICES_SECTION } from '../constants/servicesSection';
 import styles from './Services.module.css';
 
 function Services() {
   const ref = useScrollReveal();
-  const { services, virtualEventsItems = [] } = useAppData();
+  const { services, virtualEventsItems = [], servicesSection } = useAppData();
+  const section = servicesSection || DEFAULT_SERVICES_SECTION;
   const [activeServiceId, setActiveServiceId] = useState(null);
 
   const byService = useMemo(() => {
@@ -22,11 +24,9 @@ function Services() {
   return (
     <section id="services" className={styles.section} ref={ref}>
       <div className={styles.wrapper}>
-        <span className={`${styles.tag} reveal`}>خدماتنا</span>
-        <h2 className={`${styles.title} reveal`}>ما الذي نقدمه؟</h2>
-        <p className={`${styles.subtitle} reveal`}>
-          نقدم حزمة متكاملة من الخدمات لتغطية كل احتياجات فعاليتك.
-        </p>
+        <span className={`${styles.tag} reveal`}>{section.tag}</span>
+        <h2 className={`${styles.title} reveal`}>{section.title}</h2>
+        <p className={`${styles.subtitle} reveal`}>{section.subtitle}</p>
         <div className={styles.grid}>
           {services.map((s) => (
             <div key={s.id} className={`${styles.card} ${s.customImage ? styles.cardWithImage : ''} reveal`}>

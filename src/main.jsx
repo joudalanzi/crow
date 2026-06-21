@@ -1,6 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
+import { HelmetProvider } from 'react-helmet-async'
 import { AuthProvider } from './context/AuthContext'
 import { AppDataProvider } from './context/AppDataContext'
 import App from './App.jsx'
@@ -38,11 +39,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <AuthProvider>
-          <AppDataProvider>
-            <App />
-          </AppDataProvider>
-        </AuthProvider>
+        <HelmetProvider>
+          <AuthProvider>
+            <AppDataProvider>
+              <App />
+            </AppDataProvider>
+          </AuthProvider>
+        </HelmetProvider>
       </BrowserRouter>
     </ErrorBoundary>
   </React.StrictMode>,

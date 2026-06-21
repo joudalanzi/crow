@@ -1,7 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useMemo, useState, useRef } from 'react';
 import { useScrollReveal } from '../hooks/useScrollReveal';
 import { useAppData } from '../context/AppDataContext';
-import { publicApi } from '../utils/api';
+import { DEFAULT_CONTACT } from '../constants/contactContent';
 import styles from './Contact.module.css';
 
 function Contact() {
@@ -9,8 +9,12 @@ function Contact() {
   const dateFromRef = useRef(null);
   const dateToRef = useRef(null);
   const timeRef = useRef(null);
-  const { setBookings } = useAppData();
-  const [bookingServices, setBookingServices] = useState([]);
+  const { setBookings, contactContent, bookingServiceOptions = [] } = useAppData();
+  const c = contactContent || DEFAULT_CONTACT;
+  const bookingServices = useMemo(
+    () => (bookingServiceOptions || []).filter((s) => s.is_active !== false),
+    [bookingServiceOptions]
+  );
   const [form, setForm] = useState({ name: '', mobile: '', service: '', dateFrom: '', dateTo: '', time: '', message: '' });
   const [errors, setErrors] = useState({});
   const [dateFixMsg, setDateFixMsg] = useState('');
@@ -52,21 +56,6 @@ function Contact() {
     setErrors(e);
     return Object.keys(e).length === 0;
   };
-
-  // قائمة الخدمات الخاصة بنموذج الحجز (مستقلة عن خدمات الرئيسية)
-  React.useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await publicApi.bookingServices();
-        const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
-        if (!cancelled) setBookingServices(list);
-      } catch (_) {
-        if (!cancelled) setBookingServices([]);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
 
   const handleSubmit = async (ev) => {
     ev.preventDefault();
@@ -140,12 +129,10 @@ function Contact() {
   return (
     <section id="contact" className={styles.section} ref={ref}>
       <div className={styles.heroBlock}>
-        <span className={styles.heroTag}>تواصل معنا</span>
-        <h2 className={styles.heroTitle}>نرحب بكم</h2>
+        <span className={styles.heroTag}>{c.tag}</span>
+        <h2 className={styles.heroTitle}>{c.title}</h2>
         <div className={styles.heroLine} />
-        <p className={styles.heroDesc}>
-          أخبرنا عن فعاليتك وسنرد عليكم في أقرب وقت.
-        </p>
+        <p className={styles.heroDesc}>{c.description}</p>
       </div>
       <div className={styles.wrapper}>
         <div className={styles.twoCol}>
@@ -285,8 +272,8 @@ function Contact() {
                   </svg>
                 </div>
                 <div>
-                  <strong>الموقع</strong>
-                  <p>الرياض، المربع</p>
+                  <strong>{c.location.title}</strong>
+                  <p>{c.location.text}</p>
                 </div>
               </div>
               <div className={styles.contactCard}>
@@ -296,8 +283,8 @@ function Contact() {
                   </svg>
                 </div>
                 <div>
-                  <strong>الهاتف</strong>
-                  <p>920034410</p>
+                  <strong>{c.phone.title}</strong>
+                  <p>{c.phone.text}</p>
                 </div>
               </div>
               <div className={styles.contactCard}>
@@ -308,8 +295,8 @@ function Contact() {
                   </svg>
                 </div>
                 <div>
-                  <strong>البريد</strong>
-                  <p>grow11gr@gmail.com</p>
+                  <strong>{c.email.title}</strong>
+                  <p>{c.email.text}</p>
                 </div>
               </div>
             </div>

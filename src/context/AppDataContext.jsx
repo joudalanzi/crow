@@ -2,6 +2,19 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import { loadDataFromStorage, saveDataToStorage, loadDataFromLocalStorage } from '../utils/appStorage';
 import { DEFAULT_ROLE_PERMISSIONS } from '../constants/roles';
 import { publicApi, adminApi, supervisorApi, employeeApi, getToken, storagePublicUrl } from '../utils/api';
+import { mapApiHomeHero } from '../constants/homeContent';
+import { mapApiSocialMedia } from '../constants/socialMediaContent';
+import {
+  loadCachedHomeHero,
+  saveCachedHomeHero,
+  loadCachedSocialMedia,
+  saveCachedSocialMedia,
+} from '../utils/publicContentCache';
+import { mapApiAbout, DEFAULT_ABOUT } from '../constants/aboutContent';
+import { mapApiContact, DEFAULT_CONTACT } from '../constants/contactContent';
+import { mapApiServicesSection, DEFAULT_SERVICES_SECTION } from '../constants/servicesSection';
+import { mapApiWhyUs, DEFAULT_WHY_US } from '../constants/whyUsContent';
+import { mapApiBlogSection, DEFAULT_BLOG_SECTION } from '../constants/blogSection';
 import { bookingStatusFromApi } from '../utils/bookingStatusBridge';
 import { mapApiEmployeeRecord, needsDepartmentSupervisorList } from '../utils/userRoles';
 import { useAuth } from './AuthContext';
@@ -40,6 +53,12 @@ export function mapApiBooking(b) {
     (typeof updater?.name === 'string' && updater.name.trim()) ||
     (typeof b.updated_by_name === 'string' && b.updated_by_name.trim()) ||
     '';
+  const employeeCompletedAt =
+    b.employee_completed_at != null
+      ? typeof b.employee_completed_at === 'string'
+        ? b.employee_completed_at
+        : new Date(b.employee_completed_at).toISOString()
+      : null;
   return {
     id: String(b.id),
     name: b.name || '',
@@ -55,6 +74,7 @@ export function mapApiBooking(b) {
     lastActivity: b.last_activity ?? b.lastActivity ?? null,
     updatedAt,
     updatedByName,
+    employeeCompletedAt,
   };
 }
 function mapApiDepartment(d) {
@@ -208,6 +228,7 @@ function mapApiProductBooking(pb) {
     startTime: startStr && startStr.length > 10 ? startStr.slice(11, 16) : '',
     endDate: toDateOnly(endStr),
     endTime: endStr && endStr.length > 10 ? endStr.slice(11, 16) : '',
+    status: pb.status || 'reserved',
     createdAt: pb.created_at || null,
     updatedAt: pb.updated_at || null,
   };
@@ -290,6 +311,7 @@ const defaultProductSelections = [];
 const defaultTaskComments = [];
 const defaultSupportRequests = [];
 const defaultProjectActivityLogById = {};
+const defaultBookingServiceOptions = [];
 
 /** سجل «آخر تحديث للمشروع» لكل حجز — يُحفظ محلياً */
 const MAX_PROJECT_ACTIVITY_PERSIST = 60;
@@ -331,6 +353,7 @@ function getDefaultData() {
     taskComments: defaultTaskComments,
     supportRequests: defaultSupportRequests,
     projectActivityLogById: defaultProjectActivityLogById,
+    bookingServiceOptions: defaultBookingServiceOptions,
   };
 }
 
@@ -376,6 +399,7 @@ function mergeLoadedData(parsed) {
         ? parsed.employeeRequests
         : defaultSupportRequests,
     projectActivityLogById: normalizeProjectActivityLog(parsed.projectActivityLogById),
+    bookingServiceOptions: Array.isArray(parsed.bookingServiceOptions) ? parsed.bookingServiceOptions : defaultBookingServiceOptions,
   };
 }
 
@@ -405,6 +429,7 @@ function buildToSave(data) {
     taskComments: data.taskComments || defaultTaskComments,
     supportRequests: data.supportRequests || defaultSupportRequests,
     projectActivityLogById: normalizeProjectActivityLog(data.projectActivityLogById),
+    bookingServiceOptions: data.bookingServiceOptions || defaultBookingServiceOptions,
   };
 }
 
@@ -412,6 +437,22 @@ const AppDataContext = createContext(null);
 
 export function AppDataProvider({ children }) {
   const [data, setData] = useState(getDefaultData);
+  const [seoByPage, setSeoByPage] = useState({});
+  const [seoReady, setSeoReady] = useState(false);
+  const [homeHero, setHomeHero] = useState(() => mapApiHomeHero(loadCachedHomeHero()));
+  const [homeReady, setHomeReady] = useState(false);
+  const [aboutContent, setAboutContent] = useState(DEFAULT_ABOUT);
+  const [aboutReady, setAboutReady] = useState(false);
+  const [servicesSection, setServicesSection] = useState(DEFAULT_SERVICES_SECTION);
+  const [servicesSectionReady, setServicesSectionReady] = useState(false);
+  const [whyUsContent, setWhyUsContent] = useState(DEFAULT_WHY_US);
+  const [whyUsReady, setWhyUsReady] = useState(false);
+  const [blogSection, setBlogSection] = useState(DEFAULT_BLOG_SECTION);
+  const [blogSectionReady, setBlogSectionReady] = useState(false);
+  const [contactContent, setContactContent] = useState(DEFAULT_CONTACT);
+  const [contactReady, setContactReady] = useState(false);
+  const [socialMediaContent, setSocialMediaContent] = useState(() => mapApiSocialMedia(loadCachedSocialMedia()));
+  const [socialMediaReady, setSocialMediaReady] = useState(false);
   const initialLoadDone = useRef(false);
   const auth = useAuth();
   const hasPermission = auth?.hasPermission ?? (() => false);
@@ -427,28 +468,55 @@ export function AppDataProvider({ children }) {
       setData(merged);
       if (!parsed && fromLs) saveDataToStorage(buildToSave(merged)).catch(() => {});
 
-      // جلب الخدمات من API (عام)
-      try {
-        const servicesRes = await publicApi.services();
-        const list = servicesRes?.data || servicesRes;
+      const [
+        servicesRes,
+        gRes,
+        vRes,
+        blogRes,
+        seoRes,
+        homeRes,
+        aboutRes,
+        whyUsRes,
+        blogSecRes,
+        contactRes,
+        socialRes,
+        bookingServicesRes,
+      ] = await Promise.allSettled([
+        publicApi.services(),
+        publicApi.galleryImages(),
+        publicApi.serviceEventImages(),
+        publicApi.blog(1),
+        publicApi.seoAll(),
+        publicApi.home(),
+        publicApi.about(),
+        publicApi.whyUs(),
+        publicApi.blogSection(),
+        publicApi.contactSection(),
+        publicApi.socialMedia(),
+        publicApi.bookingServices(),
+      ]);
+
+      if (servicesRes.status === 'fulfilled') {
+        const res = servicesRes.value;
+        const list = res?.data || res;
         if (Array.isArray(list)) {
           setData((d) => ({ ...d, services: list.map(mapApiService) }));
         }
-      } catch (_) {}
+        if (res?.section) {
+          setServicesSection(mapApiServicesSection(res.section));
+        }
+      }
+      setServicesSectionReady(true);
 
-      // جلب صور معرض الأعمال من API (عام)
-      try {
-        const gRes = await publicApi.galleryImages();
-        const list = gRes?.data || gRes;
+      if (gRes.status === 'fulfilled') {
+        const list = gRes.value?.data || gRes.value;
         if (Array.isArray(list)) {
           setData((d) => ({ ...d, galleryImages: list.map((x) => ({ id: x.id, url: x.url || x.path || '' })) }));
         }
-      } catch (_) {}
+      }
 
-      // جلب صور عرض الفعاليات من API (عام)
-      try {
-        const vRes = await publicApi.serviceEventImages();
-        const list = vRes?.data || vRes;
+      if (vRes.status === 'fulfilled') {
+        const list = vRes.value?.data || vRes.value;
         if (Array.isArray(list)) {
           setData((d) => ({
             ...d,
@@ -460,19 +528,60 @@ export function AppDataProvider({ children }) {
             })),
           }));
         }
-      } catch (_) {}
+      }
 
-      // جلب المقالات من API (عام)
-      try {
-        const blogRes = await publicApi.blog({ all: true });
-        const posts = blogRes?.data || blogRes;
+      if (blogRes.status === 'fulfilled') {
+        const posts = blogRes.value?.data || blogRes.value;
         if (Array.isArray(posts) && posts.length > 0) {
           setData((d) => ({ ...d, articles: posts.map(mapApiBlog) }));
         }
-      } catch (_) {}
+      }
 
-      // بيانات الأدمن (حجوزات، أقسام، موظفين، منتجات) تُجلب فقط عبر refreshFromAPI
-      // التي تُستدعى من AdminDashboard بعد تسجيل الدخول
+      if (seoRes.status === 'fulfilled' && seoRes.value?.data && typeof seoRes.value.data === 'object') {
+        setSeoByPage(seoRes.value.data);
+      }
+      setSeoReady(true);
+
+      if (homeRes.status === 'fulfilled' && homeRes.value?.hero) {
+        const hero = mapApiHomeHero(homeRes.value.hero);
+        setHomeHero(hero);
+        saveCachedHomeHero(hero);
+      }
+      setHomeReady(true);
+
+      if (aboutRes.status === 'fulfilled' && aboutRes.value && typeof aboutRes.value === 'object') {
+        setAboutContent(mapApiAbout(aboutRes.value));
+      }
+      setAboutReady(true);
+
+      if (whyUsRes.status === 'fulfilled' && whyUsRes.value && typeof whyUsRes.value === 'object') {
+        setWhyUsContent(mapApiWhyUs(whyUsRes.value));
+      }
+      setWhyUsReady(true);
+
+      if (blogSecRes.status === 'fulfilled' && blogSecRes.value && typeof blogSecRes.value === 'object') {
+        setBlogSection(mapApiBlogSection(blogSecRes.value));
+      }
+      setBlogSectionReady(true);
+
+      if (contactRes.status === 'fulfilled' && contactRes.value && typeof contactRes.value === 'object') {
+        setContactContent(mapApiContact(contactRes.value));
+      }
+      setContactReady(true);
+
+      if (socialRes.status === 'fulfilled' && socialRes.value && typeof socialRes.value === 'object') {
+        const social = mapApiSocialMedia(socialRes.value);
+        setSocialMediaContent(social);
+        saveCachedSocialMedia(social);
+      }
+      setSocialMediaReady(true);
+
+      if (bookingServicesRes.status === 'fulfilled') {
+        const list = bookingServicesRes.value?.data ?? (Array.isArray(bookingServicesRes.value) ? bookingServicesRes.value : []);
+        if (Array.isArray(list)) {
+          setData((d) => ({ ...d, bookingServiceOptions: list }));
+        }
+      }
 
       initialLoadDone.current = true;
     };
@@ -481,12 +590,15 @@ export function AppDataProvider({ children }) {
 
   useEffect(() => {
     if (!initialLoadDone.current) return;
-    const toSave = buildToSave(data);
-    saveDataToStorage(toSave).catch((err) => {
-      if (err?.name === 'QuotaExceededError') {
-        console.warn('التخزين ممتلئ. قلّل عدد أو حجم الصور ثم جرّب مرة أخرى.');
-      }
-    });
+    const timer = setTimeout(() => {
+      const toSave = buildToSave(data);
+      saveDataToStorage(toSave).catch((err) => {
+        if (err?.name === 'QuotaExceededError') {
+          console.warn('التخزين ممتلئ. قلّل عدد أو حجم الصور ثم جرّب مرة أخرى.');
+        }
+      });
+    }, 500);
+    return () => clearTimeout(timer);
   }, [data]);
 
   /** تحديث قائمة المشاريع (الحجوزات) فقط — أسرع من refreshFromAPI الكامل بعد حفظ مشروع. */
@@ -505,7 +617,7 @@ export function AppDataProvider({ children }) {
       const wantsRegistryScope = !!opts?.forRegistry;
       const canRegistry = hasPermission('bookings.registry');
       const bookingsRes = await adminApi.bookings({
-        perPage: 500,
+        perPage: 200,
         page: 1,
         forRegistry: wantsRegistryScope && canRegistry,
       });
@@ -517,191 +629,175 @@ export function AppDataProvider({ children }) {
   }, [hasPermission]);
 
   // تحديث البيانات من API — يُستدعى من الداشبورد فقط لمن لديه صلاحية (مثلاً bookings.view)
-  // نستدعي كل endpoint فقط إذا كان للمستخدم الصلاحية المناسبة (تفادي 403 للمشرف)
-  const refreshFromAPI = async () => {
+  // الطلبات المستقلة تُنفَّذ بالتوازي؛ المحتوى العام (خدمات/مدونة) يُحمَّل عند فتح التطبيق فقط.
+  const refreshFromAPI = useCallback(async () => {
     const tokenData = getToken();
     if (!tokenData?.token) return;
     if (typeof window !== 'undefined' && window.location.pathname.includes('/admin/login')) return;
-    await refreshBookingsFromAPI();
-    if (role === 'super_admin' || hasPermission('departments.view')) {
+
+    const canViewBookings =
+      hasPermission('bookings.view') ||
+      hasPermission('bookings.viewAssigned') ||
+      hasPermission('bookings.registry');
+
+    const canFetchEmployeesFromAdmin =
+      role === 'super_admin' ||
+      hasPermission('users.view') ||
+      needsDepartmentSupervisorList(hasPermission);
+
+    const shouldFetchRoles =
+      canFetchEmployeesFromAdmin &&
+      (role === 'super_admin' ||
+        hasPermission('permissions.edit') ||
+        hasPermission('users.view') ||
+        needsDepartmentSupervisorList(hasPermission));
+
+    const fetchBookings = async () => {
+      if (!canViewBookings) return;
+      try {
+        const bookingsRes = await adminApi.bookings({ perPage: 200, page: 1 });
+        const bList = bookingsRes?.data ?? (Array.isArray(bookingsRes) ? bookingsRes : []);
+        if (Array.isArray(bList)) {
+          setData((d) => ({ ...d, bookings: bList.map(mapApiBooking) }));
+        }
+      } catch (_) {}
+    };
+
+    const fetchDepartments = async () => {
+      if (role !== 'super_admin' && !hasPermission('departments.view')) return;
       try {
         const depsRes = await adminApi.departments();
         const dList = depsRes?.data || (Array.isArray(depsRes) ? depsRes : []);
         if (Array.isArray(dList)) setData((d) => ({ ...d, departments: dList.map(mapApiDepartment) }));
       } catch (_) {}
-    }
-    // جلب قائمة الموظفين من /admin/employees
-    // - السوبر أدمن دائماً مسموح له.
-    // - users.view أو إدارة الأقسام (إضافة/تعديل) لملء قائمة المشرفين.
-    // - عند عدم توفر الصلاحية (أو فشل الجلب) للمشرف: نستخدم directory كبديل.
-    const canFetchEmployeesFromAdmin =
-      role === 'super_admin' ||
-      hasPermission('users.view') ||
-      needsDepartmentSupervisorList(hasPermission);
-    let rolesForEmployees = [];
-    if (
-      canFetchEmployeesFromAdmin &&
-      (role === 'super_admin' ||
-        hasPermission('permissions.edit') ||
-        hasPermission('users.view') ||
-        needsDepartmentSupervisorList(hasPermission))
-    ) {
-      try {
-        const rolesRes = await adminApi.roles();
-        const rList = rolesRes?.data ?? (Array.isArray(rolesRes) ? rolesRes : []);
-        if (Array.isArray(rList) && rList.length > 0) {
-          rolesForEmployees = rList;
-          setData((d) => ({ ...d, roles: rList }));
-        }
-      } catch (_) {}
-    }
-    if (canFetchEmployeesFromAdmin) {
+    };
+
+    const fetchRolesAndEmployees = async () => {
+      let rolesForEmployees = [];
+      if (shouldFetchRoles || role === 'super_admin' || hasPermission('permissions.edit')) {
+        try {
+          const rolesRes = await adminApi.roles();
+          const rList = rolesRes?.data ?? (Array.isArray(rolesRes) ? rolesRes : []);
+          if (Array.isArray(rList) && rList.length > 0) {
+            rolesForEmployees = rList;
+            setData((d) => ({ ...d, roles: rList }));
+          }
+        } catch (_) {}
+      }
+      if (!canFetchEmployeesFromAdmin) return;
       try {
         const empsRes = await adminApi.employees({ all: true });
         const eList = empsRes?.data || (Array.isArray(empsRes) ? empsRes : []);
         if (Array.isArray(eList)) {
           setData((d) => ({
             ...d,
-            users: eList.map((emp) => mapApiEmployee(emp, rolesForEmployees.length ? rolesForEmployees : d.roles || [])),
+            users: eList.map((emp) =>
+              mapApiEmployee(emp, rolesForEmployees.length ? rolesForEmployees : d.roles || [])
+            ),
           }));
         }
       } catch (_) {}
-    }
-    // للمشرف: استخدم مسارات supervisor/directory لتفادي 403 من admin/*
-    if (role === 'supervisor') {
+    };
+
+    const fetchSupervisorDirectory = async () => {
+      if (role !== 'supervisor') return;
       try {
         const depsRes = await supervisorApi.directoryDepartments();
         const list = depsRes?.data || depsRes;
         if (Array.isArray(list)) setData((d) => ({ ...d, departments: list.map(mapApiDepartment) }));
       } catch (_) {}
-      if (!canFetchEmployeesFromAdmin) {
-        try {
-          const empsRes = await supervisorApi.directoryEmployees();
-          const list = empsRes?.data || empsRes;
-          if (Array.isArray(list)) {
-            setData((d) => ({
-              ...d,
-              users: list.map((emp) => mapApiEmployee(emp, d.roles || [])),
-            }));
-          }
-        } catch (_) {}
-      }
-    }
-    if (role === 'super_admin' || hasPermission('products.view')) {
+      if (canFetchEmployeesFromAdmin) return;
+      try {
+        const empsRes = await supervisorApi.directoryEmployees();
+        const list = empsRes?.data || empsRes;
+        if (Array.isArray(list)) {
+          setData((d) => ({
+            ...d,
+            users: list.map((emp) => mapApiEmployee(emp, d.roles || [])),
+          }));
+        }
+      } catch (_) {}
+    };
+
+    const fetchProducts = async () => {
+      if (role !== 'super_admin' && !hasPermission('products.view')) return;
       try {
         const prodsRes = await adminApi.products();
         const pList = prodsRes?.data || (Array.isArray(prodsRes) ? prodsRes : []);
         if (Array.isArray(pList)) setData((d) => ({ ...d, resources: pList.map(mapApiProduct) }));
       } catch (_) {}
-    }
-    try {
-      const servicesRes = await publicApi.services();
-      const list = servicesRes?.data || servicesRes;
-      if (Array.isArray(list)) {
-        setData((d) => ({ ...d, services: list.map(mapApiService) }));
-      }
-    } catch (_) {}
-    try {
-      const gRes = await publicApi.galleryImages();
-      const list = gRes?.data || gRes;
-      if (Array.isArray(list)) {
-        setData((d) => ({ ...d, galleryImages: list.map((x) => ({ id: x.id, url: x.url || x.path || '' })) }));
-      }
-    } catch (_) {}
-    try {
-      const vRes = await publicApi.serviceEventImages();
-      const list = vRes?.data || vRes;
-      if (Array.isArray(list)) {
-        setData((d) => ({
-          ...d,
-          virtualEventsItems: list.map((x) => ({
-            id: x.id,
-            title: x.title || '',
-            image: x.url || x.path || '',
-            serviceId: x.service_id != null ? String(x.service_id) : null,
-          })),
-        }));
-      }
-    } catch (_) {}
-    try {
-      const blogRes = await publicApi.blog({ all: true });
-      const posts = blogRes?.data || blogRes;
-      if (Array.isArray(posts) && posts.length > 0) {
-        setData((d) => ({ ...d, articles: posts.map(mapApiBlog) }));
-      }
-    } catch (_) {}
-    if (role === 'super_admin' || hasPermission('permissions.edit')) {
-      try {
-        const rolesRes = await adminApi.roles();
-        const rList = rolesRes?.data ?? (Array.isArray(rolesRes) ? rolesRes : []);
-        if (Array.isArray(rList) && rList.length > 0) {
-          setData((d) => ({ ...d, roles: rList }));
-        }
-      } catch (_) {}
-    }
-    if (hasPermission('tasks.edit')) {
-      try {
-        const tasksRes = await adminApi.tasks(200);
-        const tList = tasksRes?.data ?? (Array.isArray(tasksRes) ? tasksRes : []);
-        if (Array.isArray(tList)) {
-          setData((d) => ({ ...d, tasks: tList.map(mapApiTask) }));
-        }
-      } catch (_) {}
-      try {
-        const commentsRes = await adminApi.comments(200);
-        const cList = commentsRes?.data ?? (Array.isArray(commentsRes) ? commentsRes : []);
-        if (Array.isArray(cList)) {
-          setData((d) => {
-            const incoming = cList.map(mapApiComment);
-            const incomingIds = new Set(incoming.map((c) => String(c.id)));
-            const prev = d.taskComments || [];
-            const localOnly = prev.filter((c) => c.fromServer === false && !incomingIds.has(String(c.id)));
-            return { ...d, taskComments: [...incoming, ...localOnly] };
-          });
-        }
-      } catch (_) {}
-    } else if (
-      (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) &&
-      !hasPermission('tasks.edit') &&
-      // موظف بصلاحية عرض الموظفين كان يُستثنى هنا فلا تُجلب مهامه → تختفي المهام بعد التحديث
-      (role === 'employee' || !hasPermission('users.view'))
-    ) {
-      try {
-        const tasksRes = await employeeApi.tasks(200);
-        const tList = tasksRes?.data ?? (Array.isArray(tasksRes) ? tasksRes : []);
-        if (Array.isArray(tList)) {
-          setData((d) => ({ ...d, tasks: tList.map(mapApiTask) }));
-        }
-      } catch (_) {}
-      try {
-        const ecRes = await employeeApi.allTaskComments();
-        const cList = ecRes?.data ?? (Array.isArray(ecRes) ? ecRes : []);
-        if (Array.isArray(cList)) {
-          setData((d) => {
-            const incoming = cList.map(mapApiComment);
-            const incomingIds = new Set(incoming.map((c) => String(c.id)));
-            const prev = d.taskComments || [];
-            const localOnly = prev.filter((c) => c.fromServer === false && !incomingIds.has(String(c.id)));
-            return { ...d, taskComments: [...incoming, ...localOnly] };
-          });
-        }
-      } catch (_) {}
-    }
-    // طلبات الدعم: أدمن/مشرف كامل، أو موظف (قائمته فقط)
-    try {
-      let srRes = null;
+    };
+
+    const fetchTasksAndComments = async () => {
       if (hasPermission('tasks.edit')) {
-        srRes = await adminApi.supportRequests(300);
-      } else if (role === 'supervisor' || hasPermission('support.viewEmployeeRequests')) {
-        srRes = await supervisorApi.supportRequests(300);
-      } else {
-        srRes = await employeeApi.supportRequests(300);
+        try {
+          const [tasksRes, commentsRes] = await Promise.all([
+            adminApi.tasks(200),
+            adminApi.comments(200),
+          ]);
+          const tList = tasksRes?.data ?? (Array.isArray(tasksRes) ? tasksRes : []);
+          if (Array.isArray(tList)) {
+            setData((d) => ({ ...d, tasks: tList.map(mapApiTask) }));
+          }
+          const cList = commentsRes?.data ?? (Array.isArray(commentsRes) ? commentsRes : []);
+          if (Array.isArray(cList)) {
+            setData((d) => {
+              const incoming = cList.map(mapApiComment);
+              const incomingIds = new Set(incoming.map((c) => String(c.id)));
+              const prev = d.taskComments || [];
+              const localOnly = prev.filter((c) => c.fromServer === false && !incomingIds.has(String(c.id)));
+              return { ...d, taskComments: [...incoming, ...localOnly] };
+            });
+          }
+        } catch (_) {}
+        return;
       }
-      const raw = srRes?.data ?? (Array.isArray(srRes) ? srRes : []);
-      const list = Array.isArray(raw) ? raw : [];
-      setData((d) => ({ ...d, supportRequests: list.map(mapApiSupportRequest) }));
-    } catch (_) {}
-    if (hasPermission('resources.viewTable')) {
+      if (
+        (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) &&
+        !hasPermission('tasks.edit') &&
+        (role === 'employee' || !hasPermission('users.view'))
+      ) {
+        try {
+          const [tasksRes, ecRes] = await Promise.all([
+            employeeApi.tasks(200),
+            employeeApi.allTaskComments(),
+          ]);
+          const tList = tasksRes?.data ?? (Array.isArray(tasksRes) ? tasksRes : []);
+          if (Array.isArray(tList)) {
+            setData((d) => ({ ...d, tasks: tList.map(mapApiTask) }));
+          }
+          const cList = ecRes?.data ?? (Array.isArray(ecRes) ? ecRes : []);
+          if (Array.isArray(cList)) {
+            setData((d) => {
+              const incoming = cList.map(mapApiComment);
+              const incomingIds = new Set(incoming.map((c) => String(c.id)));
+              const prev = d.taskComments || [];
+              const localOnly = prev.filter((c) => c.fromServer === false && !incomingIds.has(String(c.id)));
+              return { ...d, taskComments: [...incoming, ...localOnly] };
+            });
+          }
+        } catch (_) {}
+      }
+    };
+
+    const fetchSupport = async () => {
+      try {
+        let srRes = null;
+        if (hasPermission('tasks.edit')) {
+          srRes = await adminApi.supportRequests(200);
+        } else if (role === 'supervisor' || hasPermission('support.viewEmployeeRequests')) {
+          srRes = await supervisorApi.supportRequests(200);
+        } else {
+          srRes = await employeeApi.supportRequests(200);
+        }
+        const raw = srRes?.data ?? (Array.isArray(srRes) ? srRes : []);
+        const list = Array.isArray(raw) ? raw : [];
+        setData((d) => ({ ...d, supportRequests: list.map(mapApiSupportRequest) }));
+      } catch (_) {}
+    };
+
+    const fetchProductBookings = async () => {
+      if (!hasPermission('resources.viewTable')) return;
       try {
         const pbRes = await adminApi.productBookings({ perPage: 200 });
         const pbRaw = pbRes?.data ?? (Array.isArray(pbRes) ? pbRes : []);
@@ -709,8 +805,85 @@ export function AppDataProvider({ children }) {
         const taskBookings = pbList.filter((pb) => pb.task_id != null).map(mapApiProductBooking);
         setData((d) => ({ ...d, productSelections: taskBookings }));
       } catch (_) {}
+    };
+
+    await Promise.allSettled([
+      fetchBookings(),
+      fetchDepartments(),
+      fetchRolesAndEmployees(),
+      fetchSupervisorDirectory(),
+      fetchProducts(),
+      fetchTasksAndComments(),
+      fetchSupport(),
+      fetchProductBookings(),
+    ]);
+  }, [role, hasPermission]);
+
+  /** تحديث قائمة الموظفين فقط — أسرع من refreshFromAPI الكامل. */
+  const refreshEmployeesFromAPI = useCallback(async () => {
+    const tokenData = getToken();
+    if (!tokenData?.token) return;
+    if (typeof window !== 'undefined' && window.location.pathname.includes('/admin/login')) return;
+
+    const canFetchEmployeesFromAdmin =
+      role === 'super_admin' ||
+      hasPermission('users.view') ||
+      needsDepartmentSupervisorList(hasPermission);
+
+    let rolesForEmployees = [];
+    try {
+      const rolesRes = await adminApi.roles();
+      const rList = rolesRes?.data ?? (Array.isArray(rolesRes) ? rolesRes : []);
+      if (Array.isArray(rList) && rList.length > 0) {
+        rolesForEmployees = rList;
+        setData((d) => ({ ...d, roles: rList }));
+      }
+    } catch (_) {}
+
+    if (canFetchEmployeesFromAdmin) {
+      try {
+        const empsRes = await adminApi.employees({ all: true });
+        const eList = empsRes?.data || (Array.isArray(empsRes) ? empsRes : []);
+        if (Array.isArray(eList)) {
+          setData((d) => ({
+            ...d,
+            users: eList.map((emp) =>
+              mapApiEmployee(emp, rolesForEmployees.length ? rolesForEmployees : d.roles || [])
+            ),
+          }));
+        }
+      } catch (_) {}
+      return;
     }
-  };
+
+    if (role === 'supervisor') {
+      try {
+        const empsRes = await supervisorApi.directoryEmployees();
+        const list = empsRes?.data || empsRes;
+        if (Array.isArray(list)) {
+          setData((d) => ({
+            ...d,
+            users: list.map((emp) => mapApiEmployee(emp, d.roles || [])),
+          }));
+        }
+      } catch (_) {}
+    }
+  }, [role, hasPermission]);
+
+  /** تحديث قائمة خدمات نموذج الحجز (تشمل المخفية) — للوحة الإدارة. */
+  const refreshBookingServicesFromAPI = useCallback(async () => {
+    const tokenData = getToken();
+    if (!tokenData?.token) return;
+    if (typeof window !== 'undefined' && window.location.pathname.includes('/admin/login')) return;
+    if (!hasPermission('booking_services.view')) return;
+    try {
+      const res = await adminApi.bookingServices();
+      const list = res?.data ?? (Array.isArray(res) ? res : []);
+      if (Array.isArray(list)) {
+        setData((d) => ({ ...d, bookingServiceOptions: list }));
+      }
+    } catch (_) {}
+  }, [hasPermission]);
 
   const setServices = (fn) => setData((d) => ({ ...d, services: fn(d.services) }));
   const setArticles = (fn) => setData((d) => ({ ...d, articles: fn(d.articles) }));
@@ -732,9 +905,151 @@ export function AppDataProvider({ children }) {
       ...d,
       projectActivityLogById: fn(d.projectActivityLogById || defaultProjectActivityLogById),
     }));
+  const setBookingServiceOptions = (fn) =>
+    setData((d) => ({
+      ...d,
+      bookingServiceOptions: fn(d.bookingServiceOptions || defaultBookingServiceOptions),
+    }));
+
+  const refreshSeoFromAPI = useCallback(async () => {
+    try {
+      const seoRes = await publicApi.seoAll();
+      if (seoRes?.data && typeof seoRes.data === 'object') {
+        setSeoByPage(seoRes.data);
+      }
+    } catch (_) {}
+    setSeoReady(true);
+  }, []);
+
+  const refreshHomeFromAPI = useCallback(async () => {
+    try {
+      const homeRes = await publicApi.home();
+      if (homeRes?.hero) {
+        const hero = mapApiHomeHero(homeRes.hero);
+        setHomeHero(hero);
+        saveCachedHomeHero(hero);
+      }
+    } catch (_) {}
+    setHomeReady(true);
+  }, []);
+
+  const applyHomeHero = useCallback((hero) => {
+    if (hero && typeof hero === 'object') {
+      const mapped = mapApiHomeHero(hero);
+      setHomeHero(mapped);
+      saveCachedHomeHero(mapped);
+      setHomeReady(true);
+    }
+  }, []);
+
+  const refreshAboutFromAPI = useCallback(async () => {
+    try {
+      const aboutRes = await publicApi.about();
+      if (aboutRes && typeof aboutRes === 'object') {
+        setAboutContent(mapApiAbout(aboutRes));
+      }
+    } catch (_) {}
+    setAboutReady(true);
+  }, []);
+
+  const applyAboutContent = useCallback((content) => {
+    if (content && typeof content === 'object') {
+      setAboutContent(mapApiAbout(content));
+      setAboutReady(true);
+    }
+  }, []);
+
+  const refreshServicesSectionFromAPI = useCallback(async () => {
+    try {
+      const servicesRes = await publicApi.services();
+      if (servicesRes?.section) {
+        setServicesSection(mapApiServicesSection(servicesRes.section));
+      }
+    } catch (_) {}
+    setServicesSectionReady(true);
+  }, []);
+
+  const applyServicesSection = useCallback((section) => {
+    if (section && typeof section === 'object') {
+      setServicesSection(mapApiServicesSection(section));
+      setServicesSectionReady(true);
+    }
+  }, []);
+
+  const refreshWhyUsFromAPI = useCallback(async () => {
+    try {
+      const whyUsRes = await publicApi.whyUs();
+      if (whyUsRes && typeof whyUsRes === 'object') {
+        setWhyUsContent(mapApiWhyUs(whyUsRes));
+      }
+    } catch (_) {}
+    setWhyUsReady(true);
+  }, []);
+
+  const applyWhyUsContent = useCallback((content) => {
+    if (content && typeof content === 'object') {
+      setWhyUsContent(mapApiWhyUs(content));
+      setWhyUsReady(true);
+    }
+  }, []);
+
+  const refreshBlogSectionFromAPI = useCallback(async () => {
+    try {
+      const blogSecRes = await publicApi.blogSection();
+      if (blogSecRes && typeof blogSecRes === 'object') {
+        setBlogSection(mapApiBlogSection(blogSecRes));
+      }
+    } catch (_) {}
+    setBlogSectionReady(true);
+  }, []);
+
+  const applyBlogSection = useCallback((section) => {
+    if (section && typeof section === 'object') {
+      setBlogSection(mapApiBlogSection(section));
+      setBlogSectionReady(true);
+    }
+  }, []);
+
+  const refreshContactFromAPI = useCallback(async () => {
+    try {
+      const contactRes = await publicApi.contactSection();
+      if (contactRes && typeof contactRes === 'object') {
+        setContactContent(mapApiContact(contactRes));
+      }
+    } catch (_) {}
+    setContactReady(true);
+  }, []);
+
+  const applyContactContent = useCallback((content) => {
+    if (content && typeof content === 'object') {
+      setContactContent(mapApiContact(content));
+      setContactReady(true);
+    }
+  }, []);
+
+  const refreshSocialMediaFromAPI = useCallback(async () => {
+    try {
+      const socialRes = await publicApi.socialMedia();
+      if (socialRes && typeof socialRes === 'object') {
+        const social = mapApiSocialMedia(socialRes);
+        setSocialMediaContent(social);
+        saveCachedSocialMedia(social);
+      }
+    } catch (_) {}
+    setSocialMediaReady(true);
+  }, []);
+
+  const applySocialMediaContent = useCallback((content) => {
+    if (content && typeof content === 'object') {
+      const mapped = mapApiSocialMedia(content);
+      setSocialMediaContent(mapped);
+      saveCachedSocialMedia(mapped);
+      setSocialMediaReady(true);
+    }
+  }, []);
 
   return (
-    <AppDataContext.Provider value={{ ...data, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setSupportRequests, setProjectActivityLogById, refreshBookingsFromAPI, refreshFromAPI }}>
+    <AppDataContext.Provider value={{ ...data, seoByPage, seoReady, homeHero, homeReady, aboutContent, aboutReady, servicesSection, servicesSectionReady, whyUsContent, whyUsReady, blogSection, blogSectionReady, contactContent, contactReady, socialMediaContent, socialMediaReady, refreshSeoFromAPI, refreshHomeFromAPI, refreshAboutFromAPI, refreshServicesSectionFromAPI, refreshWhyUsFromAPI, refreshBlogSectionFromAPI, refreshContactFromAPI, refreshSocialMediaFromAPI, applyHomeHero, applyAboutContent, applyServicesSection, applyWhyUsContent, applyBlogSection, applyContactContent, applySocialMediaContent, setServices, setArticles, setBookings, setGalleryImages, setVirtualEventsItems, setResources, setResourceBookings, setResourceRequests, setDepartments, setUsers, setRoles, setTasks, setProductSelections, setTaskComments, setSupportRequests, setProjectActivityLogById, setBookingServiceOptions, refreshBookingsFromAPI, refreshEmployeesFromAPI, refreshBookingServicesFromAPI, refreshFromAPI }}>
       {children}
     </AppDataContext.Provider>
   );

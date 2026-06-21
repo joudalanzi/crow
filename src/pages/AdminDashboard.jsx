@@ -17,9 +17,16 @@ import { bookingStatusToApi } from '../utils/bookingStatusBridge';
 import { isEmployeeAvailableForWindow, validateEmployeesForProposedTask } from '../utils/employeeTaskAvailability';
 import styles from './AdminDashboard.module.css';
 import BookingRegistryTab from './BookingRegistryTab';
+import SeoTab from './SeoTab';
+import SurveyAdminTab from './SurveyAdminTab';
+import AttendanceAdminTab from './AttendanceAdminTab';
+import SeoPagePanel from '../components/SeoPagePanel';
+import ServicesSectionPanel from '../components/ServicesSectionPanel';
+import BlogSectionPanel from '../components/BlogSectionPanel';
 import CrowdsModal from '../components/CrowdsModal';
 import GoogleCalendarConnect from '../components/GoogleCalendarConnect';
 import { normalizeProfileFields } from '../utils/textEncoding';
+import { visibleSystemInterfaces } from '../constants/systemInterfaces';
 
 const GOOGLE_CALENDAR_URL = 'https://calendar.google.com/calendar/u/0/r';
 
@@ -38,8 +45,9 @@ function getTabs(role, permissions = {}) {
   }
   // خدمات نموذج الحجز (قائمة مستقلة)
   if (has('booking_services.view'))    tabs.push({ id: 'bookingServices', label: 'خدمات الحجز' });
-  if (has('services.view'))    tabs.push({ id: 'services', label: 'إدارة الفعاليات والخدمات' });
-  if (has('blog.view'))        tabs.push({ id: 'blog',     label: 'إدارة المدونة' });
+  if (has('seo.view') || has('blog.view') || has('services.view')) {
+    tabs.push({ id: 'seo', label: 'واجهات النظام' });
+  }
   if (has('departments.view')) tabs.push({ id: 'departments', label: 'الأقسام' });
   if (has('products.view'))    tabs.push({ id: 'products',    label: 'المنتجات' });
   tabs.push({ id: 'notifications', label: 'الإشعارات' });
@@ -148,6 +156,12 @@ const STATUS_OPTIONS_BOOKING = [
   { value: 'completed', label: 'مكتمل' },
   { value: 'cancelled', label: 'ملغي' },
 ];
+
+const BOOKING_COMPLETION_PLEDGE_TEXT =
+  'أتعهد بأني أنهيت العمل على هذا المشروع، وأنني أعدت جميع الأدوات والمعدات والمنتجات التي استخدمتها خلاله إلى مكانها المخصص، وبحالة سليمة وجيدة، دون تلف أو نقص ناتج عن إهمال أو سوء استخدام من طرفي. وأتحمل مسؤولية أي مخالفة لذلك.';
+
+const BOOKING_APPROVAL_PLEDGE_TEXT =
+  'أقر باستلام جميع الأدوات والمعدات والمنتجات المرتبطة بهذا المشروع، والتحقق من إعادتها بحالة سليمة ومطابقة لحالتها عند التسليم، دون تلف أو نقص يُعزى لسوء الاستخدام أو الإهمال. وباعتمادي هذا المشروع كمكتمل، أوافق على إرجاع هذه الموارد إلى المخزون لتصبح متاحة للحجز.';
 
 function displayBookingField(v) {
   if (v == null) return '—';
@@ -566,21 +580,36 @@ export default function AdminDashboard() {
     setRoles,
     refreshFromAPI,
     refreshBookingsFromAPI,
+    refreshEmployeesFromAPI,
+    refreshBookingServicesFromAPI,
+    bookingServiceOptions = [],
+    setBookingServiceOptions,
   } = useAppData();
   const navigate = useNavigate();
   const tabs = getTabs(role, user?.permissions || {});
+  const canCrowdsManage = hasPermission('crowds.manage');
+  const canAttendance = hasPermission('attendance.scan');
   /** معرفات التبويبات + الملف الشخصي (يُعرض أسفل القائمة مع روابط الرئيسية) */
-  const sidebarTabIds = useMemo(
-    () => [...tabs.filter((t) => !t.isSidebarLink).map((t) => t.id), 'profile'],
-    [tabs]
-  );
+  const sidebarTabIds = useMemo(() => {
+    const ids = [...tabs.filter((t) => !t.isSidebarLink).map((t) => t.id), 'profile'];
+    let profileIdx = ids.indexOf('profile');
+    const insertBeforeProfile = (id) => {
+      if (profileIdx >= 0) ids.splice(profileIdx, 0, id);
+      else ids.push(id);
+      if (profileIdx >= 0) profileIdx += 1;
+    };
+    if (canAttendance) insertBeforeProfile('attendance');
+    if (canCrowdsManage) insertBeforeProfile('survey');
+    return ids;
+  }, [tabs, canCrowdsManage, canAttendance]);
   const seesOnlyAssignedBookings =
     (hasPermission('bookings.view') || hasPermission('bookings.viewAssigned')) &&
     !hasPermission('users.view') &&
     !hasPermission('bookings.edit');
-  /** موظف معيّن: يغلق المشروع كـ «مكتمل» دون صلاحية تغيير الحالة الكاملة */
-  const canEmployeeCompleteBooking =
-    hasPermission('bookings.completeAssigned') && !hasPermission('bookings.changeStatus');
+  /** تم الانتهاء — أي من لديه الصلاحية (يشمل السوبر أدمن والمدير) */
+  const canSubmitBookingForReview = hasPermission('bookings.completeAssigned');
+  /** مشرف/مدير/سوبر أدمن: مراجعة إتمام الموظف (اعتماد أو إرجاع) */
+  const canReviewBookingCompletion = hasPermission('bookings.reviewCompletion');
   const canBookResources = hasPermission('resources.book');
   /** POST /admin/comments يتطلب tasks.add في الباكند (routes/api.php) */
   const canPostAdminTaskComment = hasPermission('tasks.add');
@@ -607,6 +636,7 @@ export default function AdminDashboard() {
     hasPermission('support.handleSupervisorRequests') ||
     (hasPermission('support.notifyEmployee') && role !== 'admin');
   const [activeTab, setActiveTab] = useState('projects');
+  const [seoSubmenuOpen, setSeoSubmenuOpen] = useState(false);
   const [searchParams] = useSearchParams();
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [taskForm, setTaskForm] = useState(null);
@@ -618,9 +648,9 @@ export default function AdminDashboard() {
   const bookingSaveInFlight = useRef(false);
   const [taskSaveLoading, setTaskSaveLoading] = useState(false);
   const taskSaveInFlight = useRef(false);
-  // خدمات نموذج الحجز (مستقلة عن خدمات الرئيسية)
-  const [bookingServiceOptions, setBookingServiceOptions] = useState([]);
+  // خدمات نموذج الحجز (مستقلة عن خدمات الرئيسية) — القائمة من AppDataContext
   const [bookingServiceForm, setBookingServiceForm] = useState(null); // { id, title, is_active }
+  const [bookingServicesLoading, setBookingServicesLoading] = useState(false);
   const [serviceForm, setServiceForm] = useState(null);
   const [articleForm, setArticleForm] = useState(null);
   const [departmentForm, setDepartmentForm] = useState(null);
@@ -661,6 +691,12 @@ export default function AdminDashboard() {
   const [requestForm, setRequestForm] = useState(null); // { type: 'missing_product'|'product_booked', productId: '' }
   const [supportNotifyTexts, setSupportNotifyTexts] = useState({});
   const [supportForwardLoadingId, setSupportForwardLoadingId] = useState(null);
+  const [bookingCompletionLoadingId, setBookingCompletionLoadingId] = useState(null);
+  const [completionPledgeBookingId, setCompletionPledgeBookingId] = useState(null);
+  const [completionPledgeAccepted, setCompletionPledgeAccepted] = useState(false);
+  const [approvalPledgeBookingId, setApprovalPledgeBookingId] = useState(null);
+  const [approvalPledgeAccepted, setApprovalPledgeAccepted] = useState(false);
+  const [approvalSuccessBookingId, setApprovalSuccessBookingId] = useState(null);
   const [replaceAttachmentLoadingKey, setReplaceAttachmentLoadingKey] = useState(null);
   const [superAdminResolutionTexts, setSuperAdminResolutionTexts] = useState({});
   const [taskEmployeeSearch, setTaskEmployeeSearch] = useState('');
@@ -675,6 +711,7 @@ export default function AdminDashboard() {
     error: null,
   });
   const [openedNotificationId, setOpenedNotificationId] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   /** عدد إشعارات النشاط بعد آخر فتح لقائمة الإشعارات (من السيرفر) */
   const [notificationsUnread, setNotificationsUnread] = useState(0);
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
@@ -689,9 +726,70 @@ export default function AdminDashboard() {
   const stockQtyDatalistId = useId().replace(/:/g, '_');
 
   /** تبديل تبويب الشريط الجانبي — يحدّث الحالة والرابط معاً لتفادي تعارض ?tab= مع activeTab */
+  const closeMobileSidebar = () => setSidebarOpen(false);
+
   const selectTab = (tabId) => {
     setActiveTab(tabId);
-    navigate(`/admin?tab=${encodeURIComponent(tabId)}`, { replace: true });
+    if (tabId !== 'seo') setSeoSubmenuOpen(false);
+    const params = new URLSearchParams(window.location.search);
+    params.set('tab', tabId);
+    if (tabId !== 'seo') params.delete('interface');
+    if (tabId !== 'survey' && tabId !== 'attendance') params.delete('booking_id');
+    navigate(`/admin?${params.toString()}`, { replace: true });
+    closeMobileSidebar();
+  };
+
+  const selectSurveyBooking = (bookingId) => {
+    setActiveTab('survey');
+    const params = new URLSearchParams(window.location.search);
+    params.set('tab', 'survey');
+    if (bookingId) params.set('booking_id', String(bookingId));
+    else params.delete('booking_id');
+    navigate(`/admin?${params.toString()}`, { replace: true });
+    closeMobileSidebar();
+  };
+
+  const selectAttendanceBooking = (bookingId) => {
+    setActiveTab('attendance');
+    const params = new URLSearchParams(window.location.search);
+    params.set('tab', 'attendance');
+    if (bookingId) params.set('booking_id', String(bookingId));
+    else params.delete('booking_id');
+    navigate(`/admin?${params.toString()}`, { replace: true });
+    closeMobileSidebar();
+  };
+
+  const openSeoHub = () => {
+    if (activeTab === 'seo' && seoSubmenuOpen) {
+      setSeoSubmenuOpen(false);
+      return;
+    }
+    setSeoSubmenuOpen(true);
+    setActiveTab('seo');
+    navigate('/admin?tab=seo', { replace: true });
+    closeMobileSidebar();
+  };
+
+  const openSeoInterface = (key) => {
+    setSeoSubmenuOpen(true);
+    setActiveTab('seo');
+    navigate(`/admin?tab=seo&interface=${encodeURIComponent(key)}`, { replace: true });
+    closeMobileSidebar();
+  };
+
+  const systemInterfaces = useMemo(
+    () => visibleSystemInterfaces(hasPermission),
+    [hasPermission],
+  );
+
+  const canUseSystemInterfaces =
+    hasPermission('seo.view') || hasPermission('blog.view') || hasPermission('services.view');
+
+  const activeSeoInterface = searchParams.get('interface');
+
+  const backToSystemInterfacesHub = () => {
+    setSeoSubmenuOpen(true);
+    navigate('/admin?tab=seo', { replace: true });
   };
 
   // إذا كان التبويب الحالي غير موجود في القائمة (مثلاً إلغاء صلاحية المشاريع)، انتقل لأول تبويب — قبل الرسم لتفادي وميض محتوى غير مسموح
@@ -712,14 +810,36 @@ export default function AdminDashboard() {
   useEffect(() => {
     const tabFromUrl = searchParams.get('tab');
     const viewFromUrl = searchParams.get('view');
+    if (tabFromUrl === 'blog' && hasPermission('blog.view')) {
+      navigate('/admin?tab=seo&interface=blog', { replace: true });
+      return;
+    }
+    if (tabFromUrl === 'services' && hasPermission('services.view')) {
+      navigate('/admin?tab=seo&interface=services', { replace: true });
+      return;
+    }
     if (tabFromUrl && sidebarTabIds.includes(tabFromUrl)) {
       setActiveTab(tabFromUrl);
+      if (tabFromUrl === 'seo') setSeoSubmenuOpen(true);
     }
     if (viewFromUrl === 'calendar') {
       window.open(GOOGLE_CALENDAR_URL, '_blank', 'noopener,noreferrer');
       navigate('/admin?tab=projects', { replace: true });
     }
   }, [searchParams, sidebarTabIds, navigate]);
+
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sidebarOpen]);
 
   const openGoogleCalendar = () => {
     if (!googleCalendarConnected) {
@@ -745,6 +865,9 @@ export default function AdminDashboard() {
     // ثم اجلب الداتا. refreshFromAPI داخله يتحقق من الصلاحيات لكل endpoint.
     if (refreshFromAPI && user) {
       refreshFromAPI();
+    }
+    if (refreshBookingServicesFromAPI && user && hasPermission('booking_services.view')) {
+      void refreshBookingServicesFromAPI();
     }
   }, [user?.id]);
 
@@ -787,9 +910,6 @@ export default function AdminDashboard() {
 
   const seesAllSystemNotifications =
     Boolean(user?.is_admin) || user?.role === 'super_admin' || user?.role === 'admin';
-
-  const canAttendance = hasPermission('attendance.scan');
-  const canCrowdsManage = hasPermission('crowds.manage');
 
   const handleNotificationOpen = async (n) => {
     // فتح/إغلاق التفاصيل بالضغط على البطاقة
@@ -993,6 +1113,13 @@ export default function AdminDashboard() {
   const showProjectCommentsLogPanel =
     Boolean(linkedTask) &&
     (taskDetailComments.length > 0 || canUsePrivateCommentBox || hasPermission('tasks.edit'));
+  /** إظهار لوحة إتمام المشروع ومراجعته */
+  const showBookingCompletionPanel =
+    Boolean(selectedBooking) &&
+    (canSubmitBookingForReview ||
+      canReviewBookingCompletion ||
+      hasPermission('bookings.changeStatus') ||
+      selectedBooking?.employeeCompletedAt);
 
   const handleLogout = () => {
     logout();
@@ -1162,6 +1289,33 @@ export default function AdminDashboard() {
         )
       );
     } catch (_) {}
+  };
+
+  /** تحديث حالة المهام محلياً دون انتظار API (بعد إتمام/مراجعة المشروع) */
+  const patchTasksForBooking = (bookingIdStr, taskStatus) => {
+    if (!bookingIdStr) return;
+    setTasks((prev) =>
+      (prev || []).map((tt) =>
+        String(tt.bookingId) === String(bookingIdStr)
+          ? { ...tt, status: taskStatus, updatedAt: new Date().toISOString() }
+          : tt
+      )
+    );
+  };
+
+  /** إرجاع حجوزات المنتجات للمخزون محلياً بعد اعتماد المشروع */
+  const releaseProductsForBooking = (bookingIdStr) => {
+    const taskIds = new Set(
+      (tasks || [])
+        .filter((t) => String(t.bookingId) === String(bookingIdStr))
+        .map((t) => String(t.id))
+    );
+    if (taskIds.size === 0) return;
+    setProductSelections((prev) =>
+      (prev || []).map((s) =>
+        taskIds.has(String(s.taskId)) ? { ...s, status: 'returned' } : s
+      )
+    );
   };
 
   /** تغيير حالة المشروع → مواءمة كل المهام المرتبطة بنفس الحالة */
@@ -1412,6 +1566,7 @@ export default function AdminDashboard() {
     const totalQty = Math.max(1, parseInt(String(prod?.quantity ?? 1), 10) || 1);
 
     const overlapping = (productSelections || []).filter((s) => {
+      if (String(s.status || 'reserved') === 'returned') return false;
       if (String(s.productId) !== String(productId)) return false;
       const sStart = s.startDate || '';
       const sEnd = s.endDate || s.startDate || '';
@@ -1434,7 +1589,9 @@ export default function AdminDashboard() {
 
   const openProductBookingForm = (taskId, productId, task) => {
     const status = getProductLiveStatus(productId, task);
-    const existing = (productSelections || []).find((s) => s.taskId === taskId && s.productId === productId);
+    const existing = (productSelections || []).find(
+      (s) => s.taskId === taskId && s.productId === productId && String(s.status || 'reserved') !== 'returned'
+    );
     if (status === 'booked_this_date' && !existing) return;
     if (existing) {
       setProductSelections((prev) => prev.filter((s) => !(s.taskId === taskId && s.productId === productId)));
@@ -1511,6 +1668,7 @@ export default function AdminDashboard() {
             startTime,
             endDate: endDate || startDate,
             endTime,
+            status: 'reserved',
           },
         ]);
         const bid = bookingIdFromTaskId(tasks, taskId);
@@ -1849,7 +2007,6 @@ export default function AdminDashboard() {
           })
         );
       }
-      await refreshFromAPI?.();
     } catch (err) {
       alertFromResponse(err, 'فشل إرسال طلب الدعم');
       setSupportRequests((prev) => prev.filter((r) => r.id !== localId));
@@ -1868,7 +2025,6 @@ export default function AdminDashboard() {
     try {
       const res = await putSupervisorForwardToAdmin(Number(sr.id), { action: 'forward_to_admin' });
       patchSupportInState(res);
-      await refreshFromAPI?.();
     } catch (err) {
       alertFromResponse(err, 'تعذّر إرسال الطلب للمدير');
     }
@@ -1882,7 +2038,6 @@ export default function AdminDashboard() {
         message: msg || undefined,
       });
       patchSupportInState(res);
-      await refreshFromAPI?.();
     } catch (err) {
       alertFromResponse(err, 'تعذّر التصعيد للمدير العام');
     }
@@ -1897,7 +2052,6 @@ export default function AdminDashboard() {
         message: msg || undefined,
       });
       patchSupportInState(res);
-      await refreshFromAPI?.();
     } catch (err) {
       alertFromResponse(err, 'تعذّر حفظ القرار');
     }
@@ -1920,7 +2074,6 @@ export default function AdminDashboard() {
     try {
       const res = await adminApi.updateSupportRequest(Number(sr.id), { action: 'forward_decision_to_supervisor' });
       patchSupportInState(res);
-      await refreshFromAPI?.();
     } catch (err) {
       alertFromResponse(err, 'تعذّر تسليم الطلب للمشرف');
     } finally {
@@ -1940,7 +2093,6 @@ export default function AdminDashboard() {
         message: text,
       });
       patchSupportInState(res);
-      await refreshFromAPI?.();
     } catch (err) {
       alertFromResponse(err, 'تعذّر حفظ قرار المدير العام');
     }
@@ -1957,7 +2109,6 @@ export default function AdminDashboard() {
     try {
       const res = await superAdminApi.updateSupportRequest(Number(sr.id), { action: 'forward_to_supervisor' });
       patchSupportInState(res);
-      await refreshFromAPI?.();
     } catch (err) {
       alertFromResponse(err, 'تعذّر تسليم الطلب للمشرف');
     } finally {
@@ -1973,7 +2124,6 @@ export default function AdminDashboard() {
         message: text,
       });
       patchSupportInState(res);
-      await refreshFromAPI?.();
     } catch (err) {
       alertFromResponse(err, 'تعذّر حفظ الرسالة');
     }
@@ -1992,7 +2142,6 @@ export default function AdminDashboard() {
         delete n[sr.id];
         return n;
       });
-      await refreshFromAPI?.();
     } catch (err) {
       alertFromResponse(err, 'تعذّر إغلاق الطلب');
     }
@@ -2035,8 +2184,6 @@ export default function AdminDashboard() {
       let res;
       if (hasPermission('bookings.changeStatus')) {
         res = await adminApi.updateBooking(id, { status: bookingStatusToApi(status) });
-      } else if (hasPermission('bookings.completeAssigned') && String(status) === 'completed') {
-        res = await employeeApi.completeAssignedBooking(id);
       } else {
         const deny = new Error('no_booking_status_permission');
         deny.code = 'NO_BOOKING_STATUS_PERMISSION';
@@ -2068,11 +2215,7 @@ export default function AdminDashboard() {
         replaceOrMergeOptimisticActivity(p, String(id), { at: atIso, byName, changes })
       );
       await syncTasksStatusFromBooking(String(id), status);
-      try {
-        await refreshFromAPI?.();
-      } catch (_) {
-        /* مزامنة قائمة المشاريع مع السيرفر بعد تغيير الحالة */
-      }
+      void refreshBookingsFromAPI?.().catch(() => {});
     } catch (err) {
       if (err?.code === 'NO_BOOKING_STATUS_PERMISSION') {
         alert('لا تملك صلاحية تغيير حالة المشروع');
@@ -2088,9 +2231,177 @@ export default function AdminDashboard() {
           );
         });
       }
-      await refreshFromAPI?.();
+      void refreshBookingsFromAPI?.().catch(() => {});
     }
   };
+
+  /** الموظف: تم الانتهاء → إرسال المشروع لقيد المراجعة */
+  const openCompletionPledgeDialog = (id) => {
+    setCompletionPledgeAccepted(false);
+    setCompletionPledgeBookingId(String(id));
+  };
+
+  const closeCompletionPledgeDialog = () => {
+    setCompletionPledgeBookingId(null);
+    setCompletionPledgeAccepted(false);
+  };
+
+  const confirmCompletionPledge = () => {
+    if (!completionPledgeAccepted || !completionPledgeBookingId) return;
+    const id = completionPledgeBookingId;
+    closeCompletionPledgeDialog();
+    void employeeSubmitBookingForReview(id);
+  };
+
+  const employeeSubmitBookingForReview = async (id) => {
+    const prevBooking = (bookings || []).find((b) => String(b.id) === String(id));
+    if (!prevBooking || prevBooking.status !== 'in_progress') {
+      alert('لا يمكن إرسال المشروع للمراجعة إلا وهو قيد التنفيذ');
+      return;
+    }
+    const idKey = String(id);
+    if (bookingCompletionLoadingId === idKey) return;
+    setBookingCompletionLoadingId(idKey);
+
+    const nextStatus = 'pending';
+    const optimisticChanges = [
+      {
+        field: 'حالة المشروع',
+        fromLabel: getBookingStatusLabel('in_progress', STATUS_OPTIONS_BOOKING),
+        toLabel: getBookingStatusLabel('pending', STATUS_OPTIONS_BOOKING),
+      },
+    ];
+    const nowIso = new Date().toISOString();
+    setProjectActivityLogById((p) =>
+      pushActivityEntry(p, idKey, {
+        at: nowIso,
+        byName: user?.name || '—',
+        changes: optimisticChanges,
+        optimistic: true,
+      })
+    );
+    setBookings((prev) =>
+      (prev || []).map((b) =>
+        String(b.id) === idKey
+          ? { ...b, status: nextStatus, employeeCompletedAt: nowIso }
+          : b
+      )
+    );
+
+    try {
+      const res = hasPermission('bookings.changeStatus')
+        ? await adminApi.submitBookingForReview(id)
+        : await employeeApi.completeAssignedBooking(id);
+      const raw = res && typeof res === 'object' && !Array.isArray(res) ? res.data ?? res : null;
+      const mapped = raw && raw.id != null ? mapApiBooking(raw) : null;
+      if (mapped) {
+        setBookings((prev) =>
+          (prev || []).map((b) => (String(b.id) === idKey ? { ...b, ...mapped } : b))
+        );
+      }
+      setProjectActivityLogById((p) =>
+        replaceOrMergeOptimisticActivity(p, idKey, {
+          at: mapped?.updatedAt || nowIso,
+          byName: user?.name || '—',
+          changes: optimisticChanges,
+        })
+      );
+      patchTasksForBooking(idKey, 'completed');
+    } catch (err) {
+      alertApiError(err, 'تعذّر إرسال المشروع للمراجعة');
+      setProjectActivityLogById((p) => removeOptimisticHead(p, idKey));
+      setBookings((prev) =>
+        (prev || []).map((b) => (String(b.id) === idKey ? prevBooking : b))
+      );
+    } finally {
+      setBookingCompletionLoadingId(null);
+      void refreshBookingsFromAPI?.().catch(() => {});
+    }
+  };
+
+  /** مشرف/مدير: فتح تعهد الاعتماد */
+  const openApprovalPledgeDialog = (id) => {
+    setApprovalPledgeAccepted(false);
+    setApprovalPledgeBookingId(String(id));
+  };
+
+  const closeApprovalPledgeDialog = () => {
+    setApprovalPledgeBookingId(null);
+    setApprovalPledgeAccepted(false);
+  };
+
+  const confirmApprovalPledge = () => {
+    if (!approvalPledgeAccepted || !approvalPledgeBookingId) return;
+    const id = approvalPledgeBookingId;
+    closeApprovalPledgeDialog();
+    void approveBookingCompletionFlow(id);
+  };
+
+  /** مشرف/مدير: اعتماد مشروع قيد المراجعة بعد إتمام الموظف */
+  const approveBookingCompletionFlow = async (id) => {
+    const prevBooking = (bookings || []).find((b) => String(b.id) === String(id));
+    if (!prevBooking?.employeeCompletedAt || prevBooking.status !== 'pending') {
+      alert('لا يوجد طلب مراجعة إتمام على هذا المشروع');
+      return;
+    }
+    const idKey = String(id);
+    if (bookingCompletionLoadingId === idKey) return;
+    setBookingCompletionLoadingId(idKey);
+
+    const nextStatus = 'completed';
+    const optimisticChanges = [
+      {
+        field: 'حالة المشروع',
+        fromLabel: getBookingStatusLabel('pending', STATUS_OPTIONS_BOOKING),
+        toLabel: getBookingStatusLabel(nextStatus, STATUS_OPTIONS_BOOKING),
+      },
+    ];
+    const nowIso = new Date().toISOString();
+    setProjectActivityLogById((p) =>
+      pushActivityEntry(p, idKey, {
+        at: nowIso,
+        byName: user?.name || '—',
+        changes: optimisticChanges,
+        optimistic: true,
+      })
+    );
+    setBookings((prev) =>
+      (prev || []).map((b) =>
+        String(b.id) === idKey ? { ...b, status: nextStatus } : b
+      )
+    );
+
+    try {
+      const res = await adminApi.reviewBookingCompletion(id);
+      const raw = res && typeof res === 'object' && !Array.isArray(res) ? res.data ?? res : null;
+      const mapped = raw && raw.id != null ? mapApiBooking(raw) : null;
+      if (mapped) {
+        setBookings((prev) =>
+          (prev || []).map((b) => (String(b.id) === idKey ? { ...b, ...mapped } : b))
+        );
+      }
+      setProjectActivityLogById((p) =>
+        replaceOrMergeOptimisticActivity(p, idKey, {
+          at: mapped?.updatedAt || nowIso,
+          byName: user?.name || '—',
+          changes: optimisticChanges,
+        })
+      );
+      patchTasksForBooking(idKey, 'completed');
+      releaseProductsForBooking(idKey);
+      setApprovalSuccessBookingId(idKey);
+    } catch (err) {
+      alertApiError(err, 'تعذّر اعتماد المشروع');
+      setProjectActivityLogById((p) => removeOptimisticHead(p, idKey));
+      setBookings((prev) =>
+        (prev || []).map((b) => (String(b.id) === idKey ? prevBooking : b))
+      );
+    } finally {
+      setBookingCompletionLoadingId(null);
+      void refreshBookingsFromAPI?.().catch(() => {});
+    }
+  };
+
   const addBooking = () => {
     setBookingForm({ id: null, name: '', mobile: '', email: '', subject: '', dateFrom: '', dateTo: '', time: '', status: 'pending', message: '', type: '' });
     setSelectedBookingId(null);
@@ -2245,19 +2556,22 @@ export default function AdminDashboard() {
   };
 
   // ─── خدمات نموذج الحجز (قائمة مستقلة) ───────────────────────────────
-  const openBookingServiceTab = async () => {
-    try {
-      const res = await adminApi.bookingServices();
-      const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
-      setBookingServiceOptions(list);
-    } catch (err) {
-      alertApiError(err, 'فشل تحميل خدمات الحجز');
-    }
-  };
   useEffect(() => {
-    if (activeTab === 'bookingServices' && hasPermission('booking_services.view')) {
-      void openBookingServiceTab();
+    if (activeTab !== 'bookingServices' || !hasPermission('booking_services.view')) return;
+    if ((bookingServiceOptions || []).length > 0) {
+      void refreshBookingServicesFromAPI?.();
+      return;
     }
+    let cancelled = false;
+    setBookingServicesLoading(true);
+    void refreshBookingServicesFromAPI?.()
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setBookingServicesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeTab]);
 
   const addBookingService = () => setBookingServiceForm({ id: null, title: '', departmentId: '', is_active: true });
@@ -2288,6 +2602,7 @@ export default function AdminDashboard() {
         setBookingServiceOptions((prev) => [...prev, { id: newId, ...payload }]);
       }
       setBookingServiceForm(null);
+      void refreshBookingServicesFromAPI?.();
     } catch (err) {
       alertApiError(err, 'فشل حفظ خدمة الحجز');
     }
@@ -2299,7 +2614,7 @@ export default function AdminDashboard() {
       await adminApi.deleteBookingService(id);
     } catch (err) {
       alertApiError(err, 'فشل حذف خدمة الحجز');
-      void openBookingServiceTab();
+      void refreshBookingServicesFromAPI?.();
     }
   };
 
@@ -2561,11 +2876,11 @@ export default function AdminDashboard() {
   };
 
   // Products (Admin only) - use resources as products
-  const addProduct = () => setProductForm({ id: null, name: '', description: '', image: '', departmentId: '', quantity: 1, usageCap: {} });
+  const addProduct = () => setProductForm({ id: null, name: '', description: '', image: '', quantity: 1, usageCap: {} });
   const editProduct = (p) => {
     setSelectedProductId(null);
     const q = Math.max(1, parseInt(String(p.quantity ?? 1), 10) || 1);
-    setProductForm({ ...p, description: p.description || '', image: p.image || '', departmentId: p.departmentId || '', quantity: q, usageCap: p.usageCap || {} });
+    setProductForm({ ...p, description: p.description || '', image: p.image || '', quantity: q, usageCap: p.usageCap || {} });
   };
   const cancelProductForm = () => { setProductForm(null); setSelectedProductId(null); };
   const saveProduct = async () => {
@@ -2575,7 +2890,6 @@ export default function AdminDashboard() {
       name: productForm.name,
       description: productForm.description || '',
       image: productForm.image || '',
-      departmentId: productForm.departmentId || null,
       quantity: qty,
       usageCap: productForm.usageCap || {},
     };
@@ -2585,7 +2899,7 @@ export default function AdminDashboard() {
       image: productForm.image || '',
       category: 'general',
       quantity: qty,
-      department_id: productForm.departmentId || null,
+      department_id: null,
     };
     if (productForm.id) {
       setResources((prev) => prev.map((x) => (x.id === productForm.id ? { ...x, ...frontPayload } : x)));
@@ -2745,7 +3059,7 @@ export default function AdminDashboard() {
         const passErr = firstFieldError(errors, 'password');
         if (emailErr) {
           if (isEmailUniqueTakenMessage(emailErr)) {
-            await refreshFromAPI?.();
+            await refreshEmployeesFromAPI?.();
             setUserFormEmailError(
               'هذا البريد مسجّل مسبقاً في النظام. تم تحديث قائمة الموظفين — راجع القائمة أو جرّب بريداً آخر.',
             );
@@ -3186,8 +3500,24 @@ export default function AdminDashboard() {
   };
 
   return (
-    <div className={styles.layout} dir="rtl">
-      <aside className={styles.sidebar}>
+    <div className={`${styles.layout}${sidebarOpen ? ` ${styles.layoutSidebarOpen}` : ''}`} dir="rtl">
+      {sidebarOpen && (
+        <button
+          type="button"
+          className={styles.sidebarBackdrop}
+          aria-label="إغلاق القائمة"
+          onClick={closeMobileSidebar}
+        />
+      )}
+      <aside className={`${styles.sidebar}${sidebarOpen ? ` ${styles.sidebarOpen}` : ''}`}>
+        <button
+          type="button"
+          className={styles.sidebarCloseBtn}
+          onClick={closeMobileSidebar}
+          aria-label="إغلاق القائمة"
+        >
+          ✕
+        </button>
         <h2 className={styles.sidebarTitle}>لوحة الإدارة</h2>
         <p className={styles.roleBadge}>{ROLE_LABELS[role] || role}</p>
         <nav className={styles.tabs}>
@@ -3201,6 +3531,33 @@ export default function AdminDashboard() {
                 >
                   <span className={styles.tabInner}>{tab.label} ↗</span>
                 </button>
+              ) : tab.id === 'seo' ? (
+                <>
+                  <button
+                    type="button"
+                    className={`${styles.tab} ${activeTab === tab.id ? styles.tabActive : ''}`}
+                    onClick={openSeoHub}
+                  >
+                    <span className={styles.tabInner}>
+                      {tab.label}
+                      <span className={styles.tabChevron} aria-hidden>{seoSubmenuOpen && activeTab === 'seo' ? '▾' : '▸'}</span>
+                    </span>
+                  </button>
+                  {seoSubmenuOpen && activeTab === 'seo' && (
+                    <div className={styles.sidebarProjectSub}>
+                      {systemInterfaces.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          className={`${styles.sidebarProjectSubItem} ${activeSeoInterface === item.key ? styles.sidebarProjectSubItemActive : ''}`}
+                          onClick={() => openSeoInterface(item.key)}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
               ) : (
               <button
                 type="button"
@@ -3221,19 +3578,27 @@ export default function AdminDashboard() {
                 </span>
               </button>
               )}
-              {tab.id === 'projects' && canAttendance && (
+              {tab.id === 'projects' && (canAttendance || canCrowdsManage) && (
                 <div className={styles.sidebarAttendanceLinks}>
-                  <Link to="/admin/attendance" className={styles.tab} style={{ display: 'block', textDecoration: 'none' }}>
-                    <span className={styles.tabInner}>لوحة الحضور</span>
-                  </Link>
+                  {canAttendance && (
+                    <button
+                      type="button"
+                      className={`${styles.tab} ${activeTab === 'attendance' ? styles.tabActive : ''}`}
+                      onClick={() => selectTab('attendance')}
+                      style={{ width: '100%' }}
+                    >
+                      <span className={styles.tabInner}>لوحة الحضور</span>
+                    </button>
+                  )}
                   {canCrowdsManage && (
-                    <Link
-                      to="/admin/survey"
-                      className={`${styles.tab} ${styles.sidebarSurveyLink}`}
-                      style={{ display: 'block', textDecoration: 'none' }}
+                    <button
+                      type="button"
+                      className={`${styles.tab} ${activeTab === 'survey' ? styles.tabActive : ''}`}
+                      onClick={() => selectTab('survey')}
+                      style={{ width: '100%' }}
                     >
                       <span className={styles.tabInner}>استبيان</span>
-                    </Link>
+                    </button>
                   )}
                 </div>
               )}
@@ -3261,7 +3626,22 @@ export default function AdminDashboard() {
         </button>
       </aside>
 
-      <main className={styles.main}>
+      <div className={styles.contentColumn}>
+        <header className={styles.mobileTopBar}>
+          <button
+            type="button"
+            className={styles.menuBtn}
+            onClick={() => setSidebarOpen(true)}
+            aria-label="فتح القائمة"
+            aria-expanded={sidebarOpen}
+          >
+            <span className={styles.menuBtnIcon} aria-hidden>☰</span>
+          </button>
+          <span className={styles.mobileTopTitle}>لوحة الإدارة</span>
+          <span className={styles.mobileTopRole}>{ROLE_LABELS[role] || role}</span>
+        </header>
+
+        <main className={styles.main}>
         {/* يظهر فقط في npm run dev — في build الإنتاج (import.meta.env.PROD) يُزال بالكامل ولا يؤثر على السيرفر */}
         {import.meta.env.DEV && devSessionWithoutApiToken && (
           <div className={styles.devApiBanner} role="status">
@@ -4288,18 +4668,7 @@ export default function AdminDashboard() {
                               ) : null}
                             </select>
                           ) : (
-                            <>
-                              <span className={bookingStatusBadgeClass(selectedBooking.status, styles)}>{getBookingStatusLabel(selectedBooking.status, STATUS_OPTIONS_BOOKING)}</span>
-                              {canEmployeeCompleteBooking && selectedBooking.status !== 'completed' && (
-                                <button
-                                  type="button"
-                                  className={`${styles.secondaryBtn} ${styles.bookingCompleteBtn}`}
-                                  onClick={() => updateBookingStatus(selectedBooking.id, 'completed')}
-                                >
-                                  إغلاق المشروع (مكتمل)
-                                </button>
-                              )}
-                            </>
+                            <span className={bookingStatusBadgeClass(selectedBooking.status, styles)}>{getBookingStatusLabel(selectedBooking.status, STATUS_OPTIONS_BOOKING)}</span>
                           )}
                         </span>
                       </div>
@@ -4392,7 +4761,12 @@ export default function AdminDashboard() {
                             <div className={styles.productSlider} role="list">
                               {(resources || []).map((prod) => {
                                 const liveStatus = getProductLiveStatus(prod.id, linkedTask);
-                                const sel = (productSelections || []).find((s) => s.taskId === linkedTask.id && s.productId === prod.id);
+                                const sel = (productSelections || []).find(
+                                  (s) =>
+                                    s.taskId === linkedTask.id &&
+                                    s.productId === prod.id &&
+                                    String(s.status || 'reserved') !== 'returned'
+                                );
                                 const isSelected = Boolean(sel);
                                 const statusLabel = isSelected
                                   ? `محجوز — ${sel.quantity || 1} قطعة`
@@ -5047,6 +5421,83 @@ export default function AdminDashboard() {
                         </>
                         )}
 
+                        {showBookingCompletionPanel && (
+                        <>
+                        <h6 className={styles.subSectionTitle}>إتمام المشروع ومراجعته</h6>
+                        <p className={styles.supportWorkflowHint}>
+                          المسار: موظف (تم الانتهاء) → قيد المراجعة → مشرف/مدير (اعتماد).
+                        </p>
+                        <div className={styles.supportWorkflowCard}>
+                          <div className={styles.supportWorkflowBody}>
+                            <div className={styles.supportWorkflowPipeline}>
+                              {['الموظف', 'قيد المراجعة', 'اعتماد'].map((label, i) => {
+                                const isApproved = selectedBooking.status === 'completed';
+                                const isReview =
+                                  selectedBooking.status === 'pending' && selectedBooking.employeeCompletedAt;
+                                const curIdx = isApproved ? 2 : isReview ? 1 : 0;
+                                const done = i < curIdx;
+                                const current = i === curIdx;
+                                return (
+                                  <span
+                                    key={label}
+                                    className={`${styles.supportWorkflowStep} ${done ? styles.supportWorkflowStepDone : ''} ${current ? styles.supportWorkflowStepCurrent : ''}`}
+                                  >
+                                    {label}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                            {canSubmitBookingForReview && selectedBooking.status === 'in_progress' && (
+                              <>
+                                <p className={styles.supportWorkflowStatusMain}>
+                                  عند الانتهاء من العمل على المشروع، اضغط «تم الانتهاء» للمراجعة.
+                                </p>
+                                <div className={styles.supportWorkflowActions}>
+                                  <button
+                                    type="button"
+                                    className={styles.resolveBtn}
+                                    disabled={bookingCompletionLoadingId === String(selectedBooking.id)}
+                                    onClick={() => openCompletionPledgeDialog(selectedBooking.id)}
+                                  >
+                                    {bookingCompletionLoadingId === String(selectedBooking.id) ? 'جاري الإرسال…' : 'تم الانتهاء'}
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                            {selectedBooking.employeeCompletedAt && selectedBooking.status === 'pending' && (
+                              <>
+                                <p className={styles.supportWorkflowStatusMain}>
+                                  {canReviewBookingCompletion
+                                    ? 'المشروع بانتظار مراجعتك — اعتمده كمكتمل.'
+                                    : 'تم إرسال المشروع للمراجعة — بانتظار المشرف أو المدير.'}
+                                </p>
+                                {selectedBooking.employeeCompletedAt && (
+                                  <p className={styles.meta}>
+                                    أُرسل للمراجعة: {new Date(selectedBooking.employeeCompletedAt).toLocaleString('ar-SA')}
+                                  </p>
+                                )}
+                                {canReviewBookingCompletion && (
+                                  <div className={styles.supportWorkflowActions}>
+                                    <button
+                                      type="button"
+                                      className={styles.resolveBtn}
+                                      disabled={bookingCompletionLoadingId === String(selectedBooking.id)}
+                                      onClick={() => openApprovalPledgeDialog(selectedBooking.id)}
+                                    >
+                                      {bookingCompletionLoadingId === String(selectedBooking.id) ? 'جاري المعالجة…' : 'اعتماد — مكتمل'}
+                                    </button>
+                                  </div>
+                                )}
+                              </>
+                            )}
+                            {selectedBooking.status === 'completed' && selectedBooking.employeeCompletedAt && (
+                              <p className={styles.supportWorkflowStatusMain}>تم اعتماد المشروع كمكتمل.</p>
+                            )}
+                          </div>
+                        </div>
+                        </>
+                        )}
+
                         <div className={styles.detailBlock} style={{ marginTop: '1.5rem' }}>
                           <button type="button" className={styles.submitBtn} onClick={() => setSelectedBookingId(null)}>
                             إغلاق
@@ -5080,6 +5531,24 @@ export default function AdminDashboard() {
 
         {activeTab === 'bookingRegistry' && hasPermission('bookings.registry') && <BookingRegistryTab />}
 
+        {activeTab === 'survey' && canCrowdsManage && (
+          <SurveyAdminTab
+            bookingId={searchParams.get('booking_id') || ''}
+            onSelectBooking={selectSurveyBooking}
+          />
+        )}
+
+        {activeTab === 'attendance' && canAttendance && (
+          <AttendanceAdminTab
+            bookingId={searchParams.get('booking_id') || ''}
+            onSelectBooking={selectAttendanceBooking}
+          />
+        )}
+
+        {activeTab === 'seo' && canUseSystemInterfaces && activeSeoInterface !== 'blog' && activeSeoInterface !== 'services' && (
+          <SeoTab />
+        )}
+
         {/* --- Booking services (for public booking form) --- */}
         {activeTab === 'bookingServices' && hasPermission('booking_services.view') && (
           <section className={styles.section}>
@@ -5094,6 +5563,9 @@ export default function AdminDashboard() {
                     إضافة خدمة
                   </button>
                 )}
+                {bookingServicesLoading && (bookingServiceOptions || []).length === 0 ? (
+                  <p className={styles.empty}>جاري تحميل الخدمات…</p>
+                ) : (
                 <ul className={styles.list}>
                   {[...(bookingServiceOptions || [])]
                     .sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'ar'))
@@ -5124,6 +5596,7 @@ export default function AdminDashboard() {
                       </li>
                     ))}
                 </ul>
+                )}
               </>
             ) : (
               <div className={styles.formCard}>
@@ -5176,10 +5649,19 @@ export default function AdminDashboard() {
           </section>
         )}
 
-        {/* --- Services (unchanged) --- */}
-        {activeTab === 'services' && hasPermission('services.view') && (
+        {/* --- Services (via واجهات النظام) --- */}
+        {activeTab === 'seo' && activeSeoInterface === 'services' && hasPermission('services.view') && (
           <section className={styles.section}>
+            <button type="button" className={styles.secondaryBtn} onClick={backToSystemInterfacesHub} style={{ marginBottom: '1rem' }}>
+              ← كل واجهات النظام
+            </button>
             <h3 className={styles.sectionTitle}>إدارة الفعاليات والخدمات</h3>
+            <SeoPagePanel
+              pageKey="services"
+              title="سيو قسم خدماتنا"
+              canEdit={hasPermission('services.edit')}
+            />
+            <ServicesSectionPanel canEdit={hasPermission('services.edit')} />
             {!serviceForm ? (
               <>
                 {hasPermission('services.add') && <button type="button" className={styles.addBtn} onClick={addService}>إضافة فعالية</button>}
@@ -5314,10 +5796,19 @@ export default function AdminDashboard() {
           </section>
         )}
 
-        {/* --- Blog --- */}
-        {activeTab === 'blog' && hasPermission('blog.view') && (
+        {/* --- Blog (via واجهات النظام) --- */}
+        {activeTab === 'seo' && activeSeoInterface === 'blog' && hasPermission('blog.view') && (
           <section className={styles.section}>
+            <button type="button" className={styles.secondaryBtn} onClick={backToSystemInterfacesHub} style={{ marginBottom: '1rem' }}>
+              ← كل واجهات النظام
+            </button>
             <h3 className={styles.sectionTitle}>إدارة المدونة</h3>
+            <SeoPagePanel
+              pageKey="blog"
+              title="سيو صفحة المدونة"
+              canEdit={hasPermission('blog.edit')}
+            />
+            <BlogSectionPanel canEdit={hasPermission('blog.edit')} />
             {!articleForm ? (
               <>
                 {hasPermission('blog.add') && <button type="button" className={styles.addBtn} onClick={addArticle}>إضافة مقال</button>}
@@ -5459,7 +5950,6 @@ export default function AdminDashboard() {
                         <th>صورة</th>
                         <th>اسم المنتج</th>
                         <th>الكمية (المخزون)</th>
-                        <th>القسم</th>
                         <th>الوصف</th>
                         <th>إجراءات</th>
                       </tr>
@@ -5481,7 +5971,6 @@ export default function AdminDashboard() {
                           </td>
                           <td><strong>{p.name}</strong></td>
                           <td>{Math.max(1, parseInt(String(p.quantity ?? 1), 10) || 1)}</td>
-                          <td>{deptName(p.departmentId)}</td>
                           <td><span className={styles.meta}>{(p.description || '').slice(0, 40)}{(p.description || '').length > 40 ? '…' : ''}</span></td>
                           <td onClick={(e) => e.stopPropagation()}>
                             {(hasPermission('products.edit') || hasPermission('products.delete')) && (
@@ -5543,19 +6032,6 @@ export default function AdminDashboard() {
                     {productForm.image && <button type="button" className={styles.dangerBtn} onClick={() => setProductForm((f) => ({ ...f, image: '' }))}>حذف</button>}
                   </div>
                 </div>
-                <label className={styles.field}>
-                  <span>القسم التابع له</span>
-                  <select
-                    className={styles.select}
-                    value={productForm.departmentId || ''}
-                    onChange={(e) => setProductForm((f) => ({ ...f, departmentId: e.target.value || null }))}
-                  >
-                    <option value="">بدون قسم</option>
-                    {(departments || []).map((d) => (
-                      <option key={d.id} value={d.id}>{d.name}</option>
-                    ))}
-                  </select>
-                </label>
                 <div className={styles.formActions}>
                   <button type="button" className={styles.submitBtn} onClick={saveProduct}>حفظ</button>
                   <button type="button" className={styles.secondaryBtn} onClick={cancelProductForm}>إلغاء</button>
@@ -6036,13 +6512,126 @@ export default function AdminDashboard() {
           </div>
         )}
       </main>
+      </div>
 
       {crowdsBookingId && (
         <CrowdsModal
           bookingId={crowdsBookingId}
           bookingName={(bookings || []).find((b) => String(b.id) === String(crowdsBookingId))?.name || selectedBooking?.name || ''}
           onClose={() => setCrowdsBookingId(null)}
+          adminTheme
         />
+      )}
+
+      {approvalPledgeBookingId && (
+        <div
+          className={styles.pledgeOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="approval-pledge-title"
+          onMouseDown={(e) => e.target === e.currentTarget && closeApprovalPledgeDialog()}
+        >
+          <div className={styles.pledgeDialog}>
+            <h4 id="approval-pledge-title" className={styles.pledgeDialogTitle}>
+              تأكيد الاعتماد واستلام الموارد
+            </h4>
+            <p className={styles.pledgeDialogHint}>
+              قبل اعتماد المشروع كمكتمل، يرجى التأكد من استلام الموارد ومراجعتها:
+            </p>
+            <p className={styles.pledgeDialogText}>{BOOKING_APPROVAL_PLEDGE_TEXT}</p>
+            <label className={styles.acknowledgeCheck}>
+              <input
+                type="checkbox"
+                checked={approvalPledgeAccepted}
+                onChange={(e) => setApprovalPledgeAccepted(e.target.checked)}
+              />
+              <span>أقر باستلام الموارد والتحقق منها، وأوافق على إرجاعها للمخزون</span>
+            </label>
+            <div className={styles.pledgeDialogActions}>
+              <button type="button" className={styles.secondaryBtn} onClick={closeApprovalPledgeDialog}>
+                إلغاء
+              </button>
+              <button
+                type="button"
+                className={styles.resolveBtn}
+                disabled={!approvalPledgeAccepted}
+                onClick={confirmApprovalPledge}
+              >
+                تأكيد — اعتماد
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {approvalSuccessBookingId && (
+        <div
+          className={styles.pledgeOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="approval-success-title"
+          onMouseDown={(e) => e.target === e.currentTarget && setApprovalSuccessBookingId(null)}
+        >
+          <div className={`${styles.pledgeDialog} ${styles.pledgeDialogSuccess}`}>
+            <h4 id="approval-success-title" className={styles.pledgeDialogTitle}>
+              تم الاعتماد بنجاح
+            </h4>
+            <p className={styles.pledgeSuccessText}>
+              تم اعتماد المشروع كمكتمل، وتم إرجاع جميع الأدوات والمعدات والمنتجات إلى المخزون.
+              أصبحت متاحة الآن للحجز من قبل الفريق.
+            </p>
+            <div className={styles.pledgeDialogActions}>
+              <button
+                type="button"
+                className={styles.resolveBtn}
+                onClick={() => setApprovalSuccessBookingId(null)}
+              >
+                حسناً
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {completionPledgeBookingId && (
+        <div
+          className={styles.pledgeOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="completion-pledge-title"
+          onMouseDown={(e) => e.target === e.currentTarget && closeCompletionPledgeDialog()}
+        >
+          <div className={styles.pledgeDialog}>
+            <h4 id="completion-pledge-title" className={styles.pledgeDialogTitle}>
+              تعهد إتمام المشروع
+            </h4>
+            <p className={styles.pledgeDialogHint}>
+              قبل إرسال المشروع للمراجعة، يرجى قراءة التعهد التالي والموافقة عليه:
+            </p>
+            <p className={styles.pledgeDialogText}>{BOOKING_COMPLETION_PLEDGE_TEXT}</p>
+            <label className={styles.acknowledgeCheck}>
+              <input
+                type="checkbox"
+                checked={completionPledgeAccepted}
+                onChange={(e) => setCompletionPledgeAccepted(e.target.checked)}
+              />
+              <span>أقر بصحة ما ورد أعلاه وأتحمل مسؤوليته</span>
+            </label>
+            <div className={styles.pledgeDialogActions}>
+              <button type="button" className={styles.secondaryBtn} onClick={closeCompletionPledgeDialog}>
+                إلغاء
+              </button>
+              <button
+                type="button"
+                className={styles.resolveBtn}
+                disabled={!completionPledgeAccepted}
+                onClick={confirmCompletionPledge}
+              >
+                تأكيد — تم الانتهاء
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

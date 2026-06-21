@@ -209,6 +209,7 @@ export function extractApiErrorMessage(err, fallback = '') {
 const patch = (path, body, fetchOpts) => request('PATCH',  path, body, fetchOpts);
 const del  = (path, fetchOpts)        => request('DELETE', path, undefined, fetchOpts);
 const postForm = (path, formData) => requestForm('POST', path, formData);
+const putForm  = (path, formData) => requestForm('PUT',  path, formData);
 
 // ─── Auth ────────────────────────────────────────────────
 export const authApi = {
@@ -248,6 +249,12 @@ export const publicApi = {
   blogPost: (id)   => get(`/blog/${id}`),
   events:   ()     => get('/events'),
   about:    ()     => get('/about'),
+  whyUs:    ()     => get('/why-us'),
+  blogSection: () => get('/blog-section'),
+  contactSection: () => get('/contact-section'),
+  socialMedia: () => get('/social-media'),
+  seoAll:   ()     => get('/seo'),
+  seoPage:  (key)  => get(`/seo/${encodeURIComponent(key)}`),
   contact:  (data) => post('/contact', data),
   booking:  (data, fetchOpts) => post('/bookings', data, fetchOpts),
 };
@@ -283,10 +290,15 @@ export const adminApi = {
     p.set('page', String(page));
     if (o.onlyTrashed) p.set('only_trashed', '1');
     if (o.forRegistry) p.set('for_registry', '1');
+    if (o.summary) p.set('summary', '1');
     return get(`/admin/bookings?${p.toString()}`);
   },
   createBooking:  (data)     => post('/admin/bookings', data),
   updateBooking:  (id, data) => put(`/admin/bookings/${id}`, data),
+  /** تم الانتهاء — إرسال للمراجعة (مدير/سوبر أدمن) */
+  submitBookingForReview: (id) => put(`/admin/bookings/${id}/submit-for-review`, {}),
+  /** اعتماد إتمام الموظف — مكتمل (صلاحية bookings.reviewCompletion) */
+  reviewBookingCompletion: (id) => put(`/admin/bookings/${id}/review-completion`, {}),
   deleteBooking:  (id)       => del(`/admin/bookings/${id}`),
   /** سجل حجوزات الموارد مجمّع حسب الموظف (صلاحية bookings.registry). opts: { booking_id?, internal_only? } */
   bookingRegistry: (registryStatus = 'all', opts = {}) => {
@@ -316,6 +328,56 @@ export const adminApi = {
   createBlog:     (data)     => post('/admin/blog', data),
   updateBlog:     (id, data) => put(`/admin/blog/${id}`, data),
   deleteBlog:     (id)       => del(`/admin/blog/${id}`),
+
+  // SEO (tab + embedded in blog/services)
+  seoPages:       ()         => get('/admin/seo'),
+  seoPage:        (key)      => get(`/admin/seo/${encodeURIComponent(key)}`),
+  updateSeo: (key, data) => {
+    if (typeof FormData !== 'undefined' && data instanceof FormData) {
+      data.append('_method', 'PUT');
+      return postForm(`/admin/seo/${encodeURIComponent(key)}`, data);
+    }
+    return put(`/admin/seo/${encodeURIComponent(key)}`, data);
+  },
+
+  homeContent: () => get('/admin/home-content'),
+  updateHomeContent: (data) => {
+    if (typeof FormData !== 'undefined' && data instanceof FormData) {
+      data.append('_method', 'PUT');
+      return postForm('/admin/home-content', data);
+    }
+    return put('/admin/home-content', data);
+  },
+
+  aboutContent: () => get('/admin/about-content'),
+  updateAboutContent: (data) => put('/admin/about-content', data),
+
+  servicesSection: () => get('/admin/services-section'),
+  updateServicesSection: (data) => put('/admin/services-section', data),
+
+  whyUsContent: () => get('/admin/why-us-content'),
+  updateWhyUsContent: (data) => {
+    if (typeof FormData !== 'undefined' && data instanceof FormData) {
+      data.append('_method', 'PUT');
+      return postForm('/admin/why-us-content', data);
+    }
+    return put('/admin/why-us-content', data);
+  },
+
+  contactContent: () => get('/admin/contact-content'),
+  updateContactContent: (data) => put('/admin/contact-content', data),
+
+  socialMediaContent: () => get('/admin/social-media-content'),
+  updateSocialMediaContent: (data) => {
+    if (typeof FormData !== 'undefined' && data instanceof FormData) {
+      data.append('_method', 'PUT');
+      return postForm('/admin/social-media-content', data);
+    }
+    return put('/admin/social-media-content', data);
+  },
+
+  blogSection: () => get('/admin/blog-section'),
+  updateBlogSection: (data) => put('/admin/blog-section', data),
 
   // Services
   createService:  (data)     => post('/admin/services', data),
@@ -578,7 +640,7 @@ export const employeeApi = {
     }),
   /** مهام الموظف الحالي (للعرض مع المشاريع المرتبطة) */
   tasks: (perPage) => get(`/employee/tasks?per_page=${perPage || 200}&page=1`),
-  /** تعليم مشروع معيّن كمكتمل (صلاحية bookings.completeAssigned + تعيين على مهمة) */
+  /** تم الانتهاء — إرسال المشروع للمراجعة (صلاحية bookings.completeAssigned + تعيين على مهمة) */
   completeAssignedBooking: (bookingId) => put(`/employee/bookings/${bookingId}/complete`, {}),
   /** تعليقات كل مهام الموظف (بديل /admin/comments عند عدم وجود tasks.edit) */
   allTaskComments: () => get('/employee/task-comments'),

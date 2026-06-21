@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import styles from './CrowdsModal.module.css';
 import { adminApi, getToken, API_BASE, normalizeCrowdListResponse } from '../utils/api';
 
@@ -10,6 +11,16 @@ function crowdInviteEmail(inv) {
 
 function crowdInviteHasEmail(inv) {
   return crowdInviteEmail(inv).length > 0;
+}
+
+const RSVP_FIXED_OPTIONS = [
+  { key: 'confirmed', label: 'سأحضر' },
+  { key: 'declined', label: 'لن أتمكن من الحضور' },
+];
+
+function crowdInviteWasSent(inv) {
+  if (!inv || typeof inv !== 'object') return false;
+  return Boolean(String(inv.sent_email_at || '').trim());
 }
 
 function isoDate(d) {
@@ -61,7 +72,8 @@ const emptyRow = () => ({
   max_scans: 1,
 });
 
-export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCrowds = false }) {
+export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCrowds = false, adminTheme = false }) {
+  const isAdminStyled = adminTheme || minimalCrowds;
   const fileRef = useRef(null);
   const logoRef = useRef(null);
   const photoRef = useRef(null);
@@ -233,35 +245,6 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
   const [rsvpOpen, setRsvpOpen] = useState(false);
   const [rsvpLoading, setRsvpLoading] = useState(false);
   const [rsvpRows, setRsvpRows] = useState([]);
-  const [rsvpSettingsOpen, setRsvpSettingsOpen] = useState(false);
-  const [rsvpEnabled, setRsvpEnabled] = useState(false);
-  const [rsvpOptions, setRsvpOptions] = useState(() => ([
-    { key: 'confirmed', label: 'سأحضر' },
-    { key: 'declined', label: 'لن أتمكن من الحضور' },
-  ]));
-  const [rsvpMessage, setRsvpMessage] = useState('مثال: يسعدنا دعوتك، تفضل بتأكيد حضورك عبر الرابط أدناه');
-  const [rsvpSaved, setRsvpSaved] = useState({ enabled: false, optionsJson: '', msg: '' });
-
-  const normalizeRsvpOptions = (raw, fallbackYes, fallbackNo) => {
-    // Accept JSON string or array; always return [{key,label}]
-    const fallback = [
-      { key: 'confirmed', label: fallbackYes || 'سأحضر' },
-      { key: 'declined', label: fallbackNo || 'لن أتمكن من الحضور' },
-    ];
-    try {
-      const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (!Array.isArray(arr)) return fallback;
-      const out = arr
-        .map((x) => ({
-          key: String(x?.key || '').trim(),
-          label: String(x?.label || '').trim(),
-        }))
-        .filter((x) => x.key && x.label);
-      return out.length ? out : fallback;
-    } catch {
-      return fallback;
-    }
-  };
 
   const flashDateFixMsg = (msg) => {
     if (!msg) return;
@@ -270,9 +253,14 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
     dateFixMsgTimerRef.current = setTimeout(() => setDateFixMsg(''), 2200);
   };
 
+  const rsvpSentRows = useMemo(
+    () => (rsvpRows || []).filter((x) => crowdInviteWasSent(x)),
+    [rsvpRows],
+  );
+
   const rsvpCounts = useMemo(() => {
-    const rows0 = rsvpRows || [];
-    const opts = Array.isArray(rsvpOptions) ? rsvpOptions : [];
+    const rows0 = rsvpSentRows;
+    const opts = RSVP_FIXED_OPTIONS;
     const norm = (v) => String(v || '').toLowerCase();
     const keySet = new Set(opts.map((o) => norm(o?.key)).filter(Boolean));
     const counts = {};
@@ -288,18 +276,47 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
       else noReply += 1;
     }
     return { counts, noReply, total: rows0.length };
-  }, [rsvpRows, rsvpOptions]);
+  }, [rsvpSentRows]);
+
+  const rsvpStatusLabel = (row) => {
+    const s = String(row?.rsvp_status || '').trim().toLowerCase();
+    if (!s) return 'لم يرد';
+    const found = RSVP_FIXED_OPTIONS.find((o) => String(o?.key || '').toLowerCase() === s);
+    if (found?.label) return found.label;
+    if (s === 'confirmed') return 'سأحضر';
+    if (s === 'declined') return 'لن أتمكن من الحضور';
+    return s;
+  };
+
+  const rsvpGroups = useMemo(() => {
+    const yesKey = 'confirmed';
+    const noKey = 'declined';
+    const norm = (v) => String(v || '').trim().toLowerCase();
+    const attending = [];
+    const notAttending = [];
+    const noReply = [];
+    const changedMind = [];
+    for (const x of rsvpSentRows) {
+      const s = norm(x?.rsvp_status);
+      const prev = norm(x?.rsvp_previous_status);
+      if (!s) {
+        noReply.push(x);
+        continue;
+      }
+      if (s === yesKey && prev === noKey) changedMind.push(x);
+      if (s === yesKey) attending.push(x);
+      else if (s === noKey) notAttending.push(x);
+      else attending.push(x);
+    }
+    return { attending, notAttending, noReply, changedMind };
+  }, [rsvpSentRows]);
+
   const rsvpCountsLabel = useMemo(() => {
-    const opts = Array.isArray(rsvpOptions) ? rsvpOptions : [];
-    const parts = opts.map((o) => {
-      const k = String(o?.key || '').toLowerCase();
-      const label = String(o?.label || '').trim() || k;
-      const n = rsvpCounts?.counts?.[k] ?? 0;
-      return `${label}: ${n}`;
-    });
-    parts.push(`ما رد: ${rsvpCounts.noReply ?? 0}`);
-    return parts.join(' — ');
-  }, [rsvpCounts, rsvpOptions]);
+    const yesCount = rsvpCounts?.counts?.confirmed ?? 0;
+    const noCount = rsvpCounts?.counts?.declined ?? 0;
+    const changed = rsvpGroups.changedMind.length;
+    return `سأحضر: ${yesCount} — لن أتمكن من الحضور: ${noCount} — لم يرد: ${rsvpCounts.noReply ?? 0}${changed ? ` — غيّر رأيه: ${changed}` : ''}`;
+  }, [rsvpCounts, rsvpGroups.changedMind.length]);
 
   // ─── Reminders ───────────────────────────────────────────
   const [reminders, setReminders] = useState([]);
@@ -392,16 +409,6 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
           setCompanySocial(parseContactAccounts(accounts));
           setEventUrl(evUrl);
           setEventUrlSaved(evUrl);
-
-          const enabled = Boolean(res?.invitation_rsvp_enabled);
-          const msg = String(res?.invitation_rsvp_message || 'مثال: يسعدنا دعوتك، تفضل بتأكيد حضورك عبر الرابط أدناه');
-          const yes = String(res?.invitation_rsvp_yes_label || 'سأحضر');
-          const no = String(res?.invitation_rsvp_no_label || 'لن أتمكن من الحضور');
-          const opts = normalizeRsvpOptions(res?.invitation_rsvp_options, yes, no);
-          setRsvpEnabled(enabled);
-          setRsvpOptions(opts);
-          setRsvpMessage(msg);
-          setRsvpSaved({ enabled, optionsJson: JSON.stringify(opts), msg });
         }
       } catch {
         if (!cancelled) {
@@ -418,14 +425,6 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
           setCompanySocial(emptySocial);
           setEventUrl('');
           setEventUrlSaved('');
-
-          setRsvpEnabled(false);
-          setRsvpOptions([
-            { key: 'confirmed', label: 'سأحضر' },
-            { key: 'declined', label: 'لن أتمكن من الحضور' },
-          ]);
-          setRsvpMessage('مثال: يسعدنا دعوتك، تفضل بتأكيد حضورك عبر الرابط أدناه');
-          setRsvpSaved({ enabled: false, optionsJson: JSON.stringify([{ key: 'confirmed', label: 'سأحضر' }, { key: 'declined', label: 'لن أتمكن من الحضور' }]), msg: 'مثال: يسعدنا دعوتك، تفضل بتأكيد حضورك عبر الرابط أدناه' });
         }
       }
     })();
@@ -441,7 +440,7 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
       setRsvpRows(normalizeCrowdListResponse(res));
     } catch (e) {
       setRsvpRows([]);
-      setError(e?.data?.message || 'تعذر تحميل ردود RSVP.');
+      setError(e?.data?.message || 'تعذر تحميل متابعة تأكيد الحضور.');
     } finally {
       setRsvpLoading(false);
     }
@@ -838,45 +837,6 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
     }
   };
 
-  const saveRsvpSettings = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const cleaned = (Array.isArray(rsvpOptions) ? rsvpOptions : [])
-        .map((x) => ({
-          key: String(x?.key || '').trim(),
-          label: String(x?.label || '').trim(),
-        }))
-        .filter((x) => x.key && x.label);
-      if (cleaned.length < 2) {
-        setError('أضف خيارين على الأقل للرد.');
-        return;
-      }
-      const res = await adminApi.updateCrowdsSettings(bookingId, {
-        invitation_rsvp_enabled: Boolean(rsvpEnabled),
-        // Backward compatibility: keep yes/no in sync with first 2 options
-        invitation_rsvp_yes_label: String(cleaned?.[0]?.label || '').trim() || 'سأحضر',
-        invitation_rsvp_no_label: String(cleaned?.[1]?.label || '').trim() || 'لن أتمكن من الحضور',
-        invitation_rsvp_message: String(rsvpMessage || '').trim() || null,
-        invitation_rsvp_options: JSON.stringify(cleaned),
-      });
-      const enabled = Boolean(res?.invitation_rsvp_enabled);
-      const msg = String(res?.invitation_rsvp_message || '');
-      const yes = String(res?.invitation_rsvp_yes_label || 'سأحضر');
-      const no = String(res?.invitation_rsvp_no_label || 'لن أتمكن من الحضور');
-      const opts = normalizeRsvpOptions(res?.invitation_rsvp_options, yes, no);
-      setRsvpEnabled(enabled);
-      setRsvpOptions(opts);
-      setRsvpMessage(msg || rsvpMessage);
-      setRsvpSaved({ enabled, optionsJson: JSON.stringify(opts), msg: msg || '' });
-      setRsvpSettingsOpen(false);
-    } catch (e) {
-      setError(e?.data?.message || 'فشل حفظ إعدادات RSVP.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -1204,6 +1164,11 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
       setError('هذا ملف مؤقت من Excel يبدأ بـ "~$". أغلق ملف الإكسل الأصلي ثم اختر الملف الصحيح (بدون "~$").');
       return;
     }
+    const ext = String(file?.name || '').split('.').pop()?.toLowerCase();
+    if (ext && !['xlsx', 'xls'].includes(ext)) {
+      setError('ارفع ملف Excel فقط بصيغة .xlsx أو .xls');
+      return;
+    }
     setBusy(true);
     setError('');
     setLastCreated([]);
@@ -1347,9 +1312,27 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
     e.target.value = '';
   };
 
-  return (
-    <div className={styles.overlay} role="dialog" aria-modal="true" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
-      <div className={styles.modal} dir="rtl">
+  return createPortal(
+    (
+    <div
+      className={`${styles.overlay}${isAdminStyled ? ` ${styles.overlayAdmin}` : ''}`}
+      role="dialog"
+      aria-modal="true"
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (minimalCrowds && surveyOpen) {
+          setSurveyOpen(false);
+          onClose?.();
+        } else {
+          onClose?.();
+        }
+      }}
+    >
+      <div
+        className={`${styles.modal}${isAdminStyled ? ` ${styles.modalAdmin} ${styles.adminSurveyRoot}` : ''}`}
+        dir="rtl"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
         <div style={minimalCrowds && surveyOpen ? { display: 'none' } : undefined} aria-hidden={minimalCrowds && surveyOpen ? true : undefined}>
         <div className={styles.header}>
           <div>
@@ -1438,7 +1421,10 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
                   const usernameShown = String(row.username || '').trim().replace(/^@+/, '');
                   const linkText = usernameShown ? `@${usernameShown}` : (url ? url : '');
                   return (
-                    <div key={p.key} className={styles.socialRow}>
+                    <div
+                      key={p.key}
+                      className={`${styles.socialRow} ${styles[`socialRow_${p.key}`]}${p.key === 'linkedin' ? ` ${styles.socialRowCenter}` : ''}`}
+                    >
                       <div className={styles.socialHeader}>
                         <div className={styles.socialLabel}>
                           {url ? (
@@ -1555,11 +1541,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
             <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={exportHtml} disabled={busy}>
               تحميل الدعوات (HTML)
             </button>
-            <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setRsvpSettingsOpen(true)} disabled={busy}>
-              تأكيد دعوة
-            </button>
             <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={openRsvp} disabled={busy}>
-              متابعة الردود (RSVP)
+              متابعة تأكيد الحضور
             </button>
             <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setSurveyOpen(true)} disabled={busy}>
               استبيان
@@ -1856,12 +1839,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
               }}
             >
               <div
-                className={styles.dropZone}
+                className={`${styles.dropZone} ${styles.nestedDialogPanel}`}
                 style={{
-                  width: 'min(980px, 96vw)',
-                  maxHeight: '86vh',
-                  overflow: 'auto',
-                  margin: 0,
                   background: 'rgba(17, 24, 39, 0.92)',
                   border: '1px solid rgba(255,255,255,0.14)',
                   boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
@@ -2298,262 +2277,167 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
           </div>
         )}
 
-        {rsvpOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setRsvpOpen(false);
-            }}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(0,0,0,0.32)',
-              backdropFilter: 'blur(6px)',
-              WebkitBackdropFilter: 'blur(6px)',
-              zIndex: 10001,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 16,
-            }}
-          >
+        {rsvpOpen && typeof document !== 'undefined' && createPortal(
+          (
             <div
-              className={styles.dropZone}
-              style={{
-                width: 'min(980px, 96vw)',
-                maxHeight: '86vh',
-                overflow: 'auto',
-                margin: 0,
-                background: 'rgba(17, 24, 39, 0.92)',
-                border: '1px solid rgba(255,255,255,0.14)',
-                boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
+              role="dialog"
+              aria-modal="true"
+              className={`${styles.popupOverlay}${isAdminStyled ? ` ${styles.adminSurveyRoot}` : ''}`}
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) setRsvpOpen(false);
               }}
             >
-              <div className={styles.row} style={{ marginTop: 0, justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div style={{ fontWeight: 900 }}>ردود تأكيد الحضور (RSVP)</div>
-                  <div className={styles.muted} style={{ marginTop: 4 }}>
-                    {rsvpCountsLabel}
+              <div
+                className={isAdminStyled ? styles.nestedDialogPanelAdmin : `${styles.dropZone} ${styles.nestedDialogPanel}`}
+                style={
+                  isAdminStyled
+                    ? undefined
+                    : {
+                        background: 'rgba(17, 24, 39, 0.92)',
+                        border: '1px solid rgba(255,255,255,0.14)',
+                        boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
+                      }
+                }
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <div className={styles.row} style={{ marginTop: 0, justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontWeight: 900 }}>متابعة تأكيد الحضور</div>
+                    <div className={styles.muted} style={{ marginTop: 4 }}>
+                      {rsvpCountsLabel}
+                    </div>
+                    <div className={styles.muted} style={{ marginTop: 4, fontSize: '0.82rem' }}>
+                      الدعوات المرسلة بالإيميل: {rsvpSentRows.length} — تأكيد الحضور مفعّل تلقائياً (سأحضر / لن أتمكن من الحضور)
+                    </div>
+                  </div>
+                  <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setRsvpOpen(false)}>
+                    إغلاق
+                  </button>
+                </div>
+
+                <div className={styles.rsvpStatsGrid}>
+                  <div className={`${styles.rsvpStatCard} ${styles.rsvpStatYes}`}>
+                    <div className={styles.rsvpStatLabel}>سأحضر</div>
+                    <div className={styles.rsvpStatValue}>{rsvpGroups.attending.length}</div>
+                  </div>
+                  <div className={`${styles.rsvpStatCard} ${styles.rsvpStatNo}`}>
+                    <div className={styles.rsvpStatLabel}>لن أتمكن من الحضور</div>
+                    <div className={styles.rsvpStatValue}>{rsvpGroups.notAttending.length}</div>
+                  </div>
+                  <div className={`${styles.rsvpStatCard} ${styles.rsvpStatPending}`}>
+                    <div className={styles.rsvpStatLabel}>لم يرد</div>
+                    <div className={styles.rsvpStatValue}>{rsvpGroups.noReply.length}</div>
+                  </div>
+                  <div className={`${styles.rsvpStatCard} ${styles.rsvpStatChanged}`}>
+                    <div className={styles.rsvpStatLabel}>غيّر رأيه</div>
+                    <div className={styles.rsvpStatValue}>{rsvpGroups.changedMind.length}</div>
                   </div>
                 </div>
-                <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setRsvpOpen(false)}>
-                  إغلاق
-                </button>
-              </div>
 
-              {rsvpLoading ? (
-                <div className={styles.muted} style={{ marginTop: 12 }}>جاري التحميل…</div>
-              ) : (
-                <div className={styles.tableWrap} style={{ marginTop: 12 }}>
-                  <table className={styles.table}>
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        <th>الاسم</th>
-                        <th>الإيميل</th>
-                        <th>رقم الجوال</th>
-                        <th>حالة RSVP</th>
-                        <th>وقت الرد</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rsvpRows.length === 0 ? (
-                        <tr><td colSpan={6} className={styles.muted}>لا توجد بيانات.</td></tr>
-                      ) : (
-                        rsvpRows.map((x, i) => {
-                          const s = String(x?.rsvp_status || '').toLowerCase();
-                          const opts = Array.isArray(rsvpOptions) ? rsvpOptions : [];
-                          const found = opts.find((o) => String(o?.key || '').toLowerCase() === s);
-                          const label = found?.label || (s ? s : 'ما رد');
-                          return (
-                            <tr key={x.id || x.token || i}>
-                              <td>{x.id ?? '—'}</td>
-                              <td>{x.full_name || '—'}</td>
-                              <td>{x.email || '—'}</td>
-                              <td>{x.phone || '—'}</td>
-                              <td>{label}</td>
-                              <td>{x.rsvp_responded_at ? String(x.rsvp_responded_at).replace('T', ' ').replace('Z', '') : '—'}</td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {rsvpSettingsOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setRsvpSettingsOpen(false);
-            }}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(0,0,0,0.32)',
-              backdropFilter: 'blur(6px)',
-              WebkitBackdropFilter: 'blur(6px)',
-              zIndex: 10002,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 16,
-            }}
-          >
-            <div
-              className={styles.dropZone}
-              style={{
-                width: 'min(980px, 96vw)',
-                maxHeight: '86vh',
-                overflow: 'auto',
-                margin: 0,
-                background: 'rgba(17, 24, 39, 0.92)',
-                border: '1px solid rgba(255,255,255,0.14)',
-                boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
-              }}
-            >
-              <div className={styles.row} style={{ marginTop: 0, justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div style={{ fontWeight: 900 }}>تأكيد الحضور (RSVP)</div>
-                  <div className={styles.muted} style={{ marginTop: 4 }}>
-                    سيتم وضع رابط RSVP داخل الإيميل عند تفعيل الخيار وحفظه.
-                  </div>
-                </div>
-                <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setRsvpSettingsOpen(false)} disabled={busy}>
-                  إغلاق
-                </button>
-              </div>
-
-              <div className={styles.row} style={{ marginTop: 12, justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ fontWeight: 800 }}>تفعيل رابط RSVP مع الدعوات</div>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                  <input type="checkbox" checked={Boolean(rsvpEnabled)} onChange={(e) => setRsvpEnabled(e.target.checked)} disabled={busy} />
-                </label>
-              </div>
-
-              <div className={styles.row} style={{ marginTop: 12 }}>
-                <div style={{ flex: 1 }}>
-                  <div className={styles.hint} style={{ marginTop: 0 }}>خيارات الرد المتاحة للمدعو</div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
-                    {(Array.isArray(rsvpOptions) ? rsvpOptions : []).map((opt, idx) => (
-                      <div key={opt.key || idx} className={styles.row} style={{ marginTop: 0, alignItems: 'center' }}>
-                        <input
-                          className={styles.input}
-                          value={String(opt?.label || '')}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setRsvpOptions((prev) => (prev || []).map((x, i) => (i === idx ? { ...x, label: v } : x)));
-                          }}
-                          placeholder={idx === 0 ? 'مثال: سأحضر' : 'مثال: لن أتمكن من الحضور'}
-                          disabled={busy}
-                        />
-                        <div className={styles.muted} style={{ minWidth: 120, textAlign: 'left' }}>
-                          key: <b>{String(opt?.key || '')}</b>
-                        </div>
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${styles.btnSecondary}`}
-                          disabled={busy || (Array.isArray(rsvpOptions) ? rsvpOptions.length : 0) <= 2}
-                          onClick={() => setRsvpOptions((prev) => (prev || []).filter((_, i) => i !== idx))}
-                          title="حذف الخيار"
-                        >
-                          حذف
-                        </button>
+                {rsvpLoading ? (
+                  <div className={styles.muted} style={{ marginTop: 12 }}>جاري التحميل…</div>
+                ) : rsvpSentRows.length === 0 ? (
+                  <div className={styles.muted} style={{ marginTop: 12 }}>لا توجد دعوات مرسلة بالإيميل بعد.</div>
+                ) : (
+                  <>
+                    {[
+                      { key: 'attending', title: `سيحضر (${rsvpGroups.attending.length})`, rows: rsvpGroups.attending, tone: styles.rsvpSectionYes },
+                      { key: 'notAttending', title: `لن يحضر (${rsvpGroups.notAttending.length})`, rows: rsvpGroups.notAttending, tone: styles.rsvpSectionNo },
+                      { key: 'noReply', title: `لم يرد (${rsvpGroups.noReply.length})`, rows: rsvpGroups.noReply, tone: styles.rsvpSectionPending },
+                      { key: 'changedMind', title: `غيّر رأيه (${rsvpGroups.changedMind.length})`, rows: rsvpGroups.changedMind, tone: styles.rsvpSectionChanged, showPrevious: true },
+                    ].map((section) => (
+                      <div key={section.key} className={styles.rsvpSection}>
+                        <div className={`${styles.rsvpSectionTitle} ${section.tone}`}>{section.title}</div>
+                        {section.key === 'changedMind' ? (
+                          <div className={styles.muted} style={{ marginBottom: 8, fontSize: '0.82rem' }}>
+                            اعتذر سابقاً ثم اختار «سأحضر».
+                          </div>
+                        ) : null}
+                        {section.rows.length === 0 ? (
+                          <div className={styles.muted}>لا أحد في هذه القائمة.</div>
+                        ) : (
+                          <div className={styles.tableWrap}>
+                            <table className={styles.table}>
+                              <thead>
+                                <tr>
+                                  <th>الاسم</th>
+                                  <th>الإيميل</th>
+                                  <th>الجوال</th>
+                                  <th>حالة الرد</th>
+                                  {section.showPrevious ? <th>الرد السابق</th> : null}
+                                  <th>وقت الرد</th>
+                                  <th>تاريخ إرسال الدعوة</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {section.rows.map((x, i) => (
+                                  <tr key={x.id || x.token || `${section.key}-${i}`}>
+                                    <td>{x.full_name || '—'}</td>
+                                    <td>{x.email || '—'}</td>
+                                    <td>{x.phone || '—'}</td>
+                                    <td>{rsvpStatusLabel(x)}</td>
+                                    {section.showPrevious ? (
+                                      <td>{rsvpStatusLabel({ rsvp_status: x.rsvp_previous_status })}</td>
+                                    ) : null}
+                                    <td>{x.rsvp_responded_at ? String(x.rsvp_responded_at).replace('T', ' ').replace('Z', '') : '—'}</td>
+                                    <td>{x.sent_email_at ? String(x.sent_email_at).replace('T', ' ').replace('Z', '') : '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
                       </div>
                     ))}
-                    <div className={styles.row} style={{ marginTop: 0, justifyContent: 'flex-end' }}>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnSecondary}`}
-                        disabled={busy}
-                        onClick={() => {
-                          const key = `opt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-                          setRsvpOptions((prev) => [...(prev || []), { key, label: 'خيار جديد' }]);
-                        }}
-                      >
-                        إضافة خيار
-                      </button>
-                    </div>
-                    <div className={styles.muted} style={{ marginTop: 0 }}>
-                      ملاحظة: لا تحذفي كل الخيارات—لازم خيارين على الأقل.
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className={styles.row} style={{ marginTop: 12 }}>
-                <div style={{ flex: 1 }}>
-                  <div className={styles.hint} style={{ marginTop: 0 }}>نص رسالة RSVP (يظهر في الإيميل)</div>
-                  <textarea
-                    className={styles.input}
-                    value={rsvpMessage}
-                    onChange={(e) => setRsvpMessage(e.target.value)}
-                    rows={3}
-                    style={{ resize: 'vertical' }}
-                    disabled={busy}
-                  />
-                </div>
-              </div>
-
-              <div className={styles.row} style={{ marginTop: 12, justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className={`${styles.btn} ${styles.btnSecondary}`} onClick={() => setRsvpSettingsOpen(false)} disabled={busy}>
-                  إلغاء
-                </button>
-                <button
-                  type="button"
-                  className={styles.btn}
-                  onClick={saveRsvpSettings}
-                  disabled={busy}
-                  title="حفظ إعدادات RSVP"
-                >
-                  حفظ إعدادات RSVP
-                </button>
+                  </>
+                )}
               </div>
             </div>
-          </div>
+          ),
+          document.body,
         )}
+
         </div>
 
         {surveyOpen && (
           <div
             role="dialog"
             aria-modal="true"
+            className={isAdminStyled ? styles.surveyNestedOverlay : undefined}
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) {
                 setSurveyOpen(false);
                 if (minimalCrowds) onClose?.();
               }
             }}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(0,0,0,0.32)',
-              backdropFilter: 'blur(6px)',
-              WebkitBackdropFilter: 'blur(6px)',
-              zIndex: 10003,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 16,
-            }}
+            style={
+              isAdminStyled
+                ? undefined
+                : {
+                    position: 'fixed',
+                    inset: 0,
+                    background: 'rgba(0,0,0,0.32)',
+                    backdropFilter: 'blur(6px)',
+                    WebkitBackdropFilter: 'blur(6px)',
+                    zIndex: 10003,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 16,
+                  }
+            }
           >
             <div
-              className={styles.dropZone}
-              style={{
-                width: 'min(980px, 96vw)',
-                maxHeight: '86vh',
-                overflow: 'auto',
-                margin: 0,
-                background: 'rgba(17, 24, 39, 0.92)',
-                border: '1px solid rgba(255,255,255,0.14)',
-                boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
-              }}
+              className={`${isAdminStyled ? styles.surveyNestedPanel : `${styles.dropZone} ${styles.nestedDialogPanel}`}`}
+              style={
+                isAdminStyled
+                  ? undefined
+                  : {
+                      background: 'rgba(17, 24, 39, 0.92)',
+                      border: '1px solid rgba(255,255,255,0.14)',
+                      boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
+                    }
+              }
             >
               <div className={styles.row} style={{ marginTop: 0, justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
@@ -2932,12 +2816,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
                   }}
                 >
                   <div
-                    className={styles.dropZone}
+                    className={`${styles.dropZone} ${styles.nestedDialogPanel}`}
                     style={{
-                      width: 'min(980px, 96vw)',
-                      maxHeight: '86vh',
-                      overflow: 'auto',
-                      margin: 0,
                       background: 'rgba(17, 24, 39, 0.92)',
                       border: '1px solid rgba(255,255,255,0.14)',
                       boxShadow: '0 18px 60px rgba(0,0,0,0.55)',
@@ -3033,6 +2913,8 @@ export default function CrowdsModal({ bookingId, bookingName, onClose, minimalCr
         )}
       </div>
     </div>
+    ),
+    document.body
   );
 }
 

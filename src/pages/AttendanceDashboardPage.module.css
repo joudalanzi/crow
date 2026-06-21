@@ -1,11 +1,21 @@
+.page {
+  min-height: 100vh;
+  width: 100%;
+  background:
+    radial-gradient(ellipse 90% 55% at 50% -8%, rgba(59, 130, 246, 0.14), transparent 55%),
+    linear-gradient(180deg, #060a12 0%, #0b1220 42%, #0f172a 100%);
+  color: #e5e7eb;
+}
+
 .wrap {
   min-height: 100vh;
-  padding: 1.5rem 1.25rem 2rem;
-  max-width: 1200px;
+  width: 100%;
+  max-width: 1240px;
   margin: 0 auto;
+  padding: 1.5rem clamp(1rem, 2.5vw, 2rem) 2.5rem;
+  box-sizing: border-box;
   font-family: var(--font, system-ui, sans-serif);
-  background: #0b1220;
-  color: #e5e7eb;
+  color: inherit;
 }
 
 .header {
@@ -60,10 +70,11 @@
 
 .projectPickerSection {
   margin: 0 0 14px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(15, 23, 42, 0.72);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 
 .projectPickerRow {
@@ -215,10 +226,11 @@
 
 .projectsSection {
   margin: 0 0 14px;
-  padding: 14px;
+  padding: 16px;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(15, 23, 42, 0.72);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 
 .projectsHeaderRow {
@@ -251,10 +263,11 @@
 
 .projectCard {
   display: block;
-  padding: 12px 12px 11px;
+  padding: 14px 14px 12px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: rgba(30, 41, 59, 0.55);
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
 }
 
 .projectCard:hover {
@@ -325,10 +338,10 @@
 }
 
 .card {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.12);
   border-radius: 16px;
-  padding: 14px;
+  padding: 16px;
 }
 
 .k {
@@ -345,8 +358,9 @@
 .tableWrap {
   overflow-x: auto;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: rgba(15, 23, 42, 0.72);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 .table {

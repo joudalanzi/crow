@@ -221,14 +221,17 @@ export default function AttendanceScannerPage() {
 
   if (!canUse) {
     return (
+      <div className={styles.page}>
       <div className={styles.wrap} dir="rtl">
         <p className={styles.err}>غير مصرح — لا تملك صلاحية الحضور.</p>
         <Link to="/admin" className={styles.back}>← العودة للوحة الإدارة</Link>
+      </div>
       </div>
     );
   }
 
   return (
+    <div className={styles.page}>
     <div
       className={styles.wrap}
       dir="rtl"
@@ -246,7 +249,14 @@ export default function AttendanceScannerPage() {
           ماسح QR (الحضور){bookingId ? ` — مشروع #${bookingId}` : ''}
         </h1>
         <div className={styles.actions}>
-          <Link className={styles.linkBtn} to={`/admin/attendance${bookingId ? `?booking_id=${bookingId}` : ''}`}>
+          <Link
+            className={styles.linkBtn}
+            to={
+              bookingId
+                ? `/admin?tab=attendance&booking_id=${encodeURIComponent(String(bookingId))}`
+                : '/admin?tab=attendance'
+            }
+          >
             لوحة الحضور
           </Link>
           <button
@@ -306,6 +316,7 @@ export default function AttendanceScannerPage() {
           </div>
         )}
       </div>
+    </div>
     </div>
   );
 }

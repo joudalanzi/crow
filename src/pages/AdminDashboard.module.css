@@ -5,6 +5,19 @@
   grid-template-columns: 260px 1fr;
 }
 
+.contentColumn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100vh;
+}
+
+.mobileTopBar,
+.sidebarBackdrop,
+.sidebarCloseBtn {
+  display: none;
+}
+
 .sidebar {
   background: var(--footer-bg);
   color: #fff;
@@ -57,6 +70,160 @@
   justify-content: flex-start;
   gap: 0.5rem;
   width: 100%;
+}
+
+.tabChevron {
+  font-size: 0.72rem;
+  opacity: 0.75;
+  margin-inline-start: auto;
+}
+
+.interfacePickerLead {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 1rem;
+}
+
+.interfacePickerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 1rem;
+}
+
+.interfaceCard {
+  text-align: right;
+  padding: 1.15rem 1.1rem;
+  background: var(--bg-white);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-soft);
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-family: var(--font);
+  color: inherit;
+}
+
+.interfaceCard:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  transform: translateY(-2px);
+}
+
+.interfaceCardTitle {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.interfaceCardPath {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  direction: ltr;
+  text-align: left;
+}
+
+.interfaceCardHint {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin-top: 0.15rem;
+}
+
+.interfaceCardAction {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--accent-btn);
+  margin-top: 0.35rem;
+}
+
+.surveyPickerRow {
+  max-width: 420px;
+  margin-bottom: 1.25rem;
+}
+
+.inlineLink {
+  color: var(--accent-btn);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.inlineLink:hover {
+  text-decoration: underline;
+}
+
+.attendanceHeaderRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.25rem;
+}
+
+.attendanceStatsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin: 1.25rem 0;
+}
+
+.attendanceStatCard {
+  background: var(--bg-white);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: 0.85rem 1rem;
+  box-shadow: var(--shadow-soft);
+}
+
+.attendanceStatLabel {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.25rem;
+}
+
+.attendanceStatValue {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.attendanceProjectCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.attendanceToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.attendanceToolbar .field {
+  min-width: 220px;
+  margin: 0;
+}
+
+.attendanceOk {
+  color: #15803d;
+  font-weight: 700;
+}
+
+.attendanceBad {
+  color: #b91c1c;
+  font-weight: 700;
+}
+
+.mutedCell {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 1.25rem !important;
 }
 
 .sidebarAttendanceLinks {
@@ -677,6 +844,7 @@
   display: flex;
   gap: 0.75rem;
   margin-top: 1.25rem;
+  flex-wrap: wrap;
 }
 
 .submitBtn {
@@ -1911,44 +2079,167 @@
   .bookingLayout {
     grid-template-columns: 1fr;
   }
+
+  .projectCommentsLayout {
+    flex-direction: column;
+  }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
   .layout {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+  }
+
+  .mobileTopBar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    background: var(--footer-bg);
+    color: #fff;
+    position: sticky;
+    top: 0;
+    z-index: 90;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  }
+
+  .menuBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: var(--radius);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    cursor: pointer;
+    font-family: var(--font);
+    flex-shrink: 0;
+  }
+
+  .menuBtn:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .menuBtnIcon {
+    font-size: 1.15rem;
+    line-height: 1;
+  }
+
+  .mobileTopTitle {
+    font-size: 1rem;
+    font-weight: 800;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mobileTopRole {
+    font-size: 0.78rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.9);
+    white-space: nowrap;
+  }
+
+  .sidebarBackdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    border: none;
+    padding: 0;
+    margin: 0;
+    background: rgba(15, 23, 42, 0.5);
+    cursor: pointer;
   }
 
   .sidebar {
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: space-between;
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(280px, 88vw);
+    z-index: 210;
+    overflow-y: auto;
+    transform: translateX(100%);
+    transition: transform 0.25s ease;
+    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.25);
+  }
+
+  .sidebarOpen {
+    transform: translateX(0);
+  }
+
+  .sidebarCloseBtn {
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
+    position: absolute;
+    top: 0.85rem;
+    left: 0.85rem;
+    width: 2rem;
+    height: 2rem;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    font-family: var(--font);
+  }
+
+  .sidebarCloseBtn:hover {
+    background: rgba(255, 255, 255, 0.16);
   }
 
   .sidebarTitle {
-    margin: 0;
-    width: 100%;
+    padding-inline-end: 2.5rem;
   }
+}
 
-  .tabs {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-
-  .logoutBtn {
-    margin-top: 0;
-  }
-
+@media (max-width: 768px) {
   .main {
     padding: 1rem;
   }
 
+  .sectionTitle {
+    font-size: 1.15rem;
+  }
+
+  .sectionHint {
+    font-size: 0.85rem;
+  }
+
+  .tableWrap {
+    border-radius: var(--radius);
+  }
+
+  .table {
+    min-width: 680px;
+    font-size: 0.8125rem;
+  }
+
   .table th,
   .table td {
-    padding: 0.5rem 0.75rem;
-    font-size: 0.85rem;
+    padding: 0.5rem 0.65rem;
+    font-size: 0.8125rem;
+  }
+
+  .table .tableStatusCol {
+    min-width: 9rem;
+  }
+
+  .tableWrap::after {
+    content: '← اسحب يميناً ويساراً للمزيد →';
+    display: block;
+    text-align: center;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    padding: 0.35rem 0.5rem 0;
   }
 
   .listItem {
@@ -1958,6 +2249,95 @@
 
   .actions {
     justify-content: flex-end;
+  }
+
+  .attendanceToolbar .field {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  .attendanceHeaderRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .attendanceStatsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .profileHeader {
+    flex-direction: column;
+    text-align: center;
+  }
+
+  .interfacePickerGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .projectSearchRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .projectCalendarLinkBtn {
+    width: 100%;
+    text-align: center;
+  }
+
+  .virtualDeptHeader {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bookingRegistrySummaryGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .notificationMeta,
+  .notificationMetaExtra {
+    grid-template-columns: 1fr;
+  }
+
+  .permRow {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.65rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .main {
+    padding: 0.75rem;
+  }
+
+  .mobileTopBar {
+    padding: 0.65rem 0.75rem;
+  }
+
+  .mobileTopRole {
+    display: none;
+  }
+
+  .attendanceStatsGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .bookingRegistrySummaryGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .profileCodeInputs {
+    gap: 0.45rem;
+  }
+
+  .profileCodeBox {
+    width: 44px;
+    height: 50px;
+    font-size: 1.2rem;
+  }
+
+  .table {
+    min-width: 560px;
   }
 }
 
@@ -2943,4 +3323,74 @@
 .bookingRegistryStatusPill[data-st='cancelled'] {
   background: rgba(198, 40, 40, 0.12);
   color: #c62828;
+}
+
+.pledgeOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  z-index: 1100;
+}
+
+.pledgeDialog {
+  width: min(520px, 100%);
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border-light, #e5e7eb);
+  border-radius: 14px;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.18);
+  padding: 1.35rem 1.35rem 1.15rem;
+}
+
+.pledgeDialogTitle {
+  margin: 0 0 0.65rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pledgeDialogHint {
+  margin: 0 0 0.85rem;
+  font-size: 0.9rem;
+  color: var(--text-muted, #64748b);
+  line-height: 1.55;
+}
+
+.pledgeDialogText {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem;
+  background: var(--bg-main, #f8fafc);
+  border: 1px solid var(--border-light, #e5e7eb);
+  border-radius: 10px;
+  font-size: 0.92rem;
+  line-height: 1.75;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.pledgeDialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 0.25rem;
+}
+
+.pledgeDialogSuccess {
+  border-color: rgba(46, 125, 50, 0.35);
+}
+
+.pledgeSuccessText {
+  margin: 0 0 1.1rem;
+  padding: 0.9rem 1rem;
+  background: rgba(46, 125, 50, 0.08);
+  border: 1px solid rgba(46, 125, 50, 0.22);
+  border-radius: 10px;
+  font-size: 0.95rem;
+  line-height: 1.75;
+  color: #2e7d32;
+  font-weight: 600;
 }

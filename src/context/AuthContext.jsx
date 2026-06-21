@@ -302,6 +302,8 @@ export function AuthProvider({ children }) {
 
   const hasPermission = (key) => {
     if (!user) return false;
+    // السوبر أدمن: كل الصلاحيات (مطابق للباكند Employess::hasPermission)
+    if (user.role === 'super_admin') return true;
     // إذا الجلسة المخزّنة قديمة وما فيها permissions، نستخدم الافتراضي للدور
     if (!user.permissions) return DEFAULT_ROLE_PERMISSIONS[user.role]?.[key] === true;
     return user.permissions[key] === true;
